@@ -3220,14 +3220,21 @@
         const s = typeof song === 'function' ? song() : null;
         if (!s) return;
         if (typeof show === 'function') show();
-        if (typeof ready === 'undefined' || !ready || typeof player === 'undefined' || !player) {
+        const isPlayerReady = (
+          typeof ready !== 'undefined' && ready &&
+          typeof player !== 'undefined' && player &&
+          typeof player.loadVideoById === 'function' &&
+          typeof player.cueVideoById === 'function'
+        );
+        if (!isPlayerReady) {
           window.pendingPlayAfterReady = !!autoplay;
-          window.setYtBadge('กำลังโหลดตัวเล่น YouTube... กรุณารอสักครู่', false);
-          // Retry calling initYT if needed
           if (typeof window.onYouTubeIframeAPIReady === 'function' && window.YT && window.YT.Player && !window._ytForceRetried) {
             window._ytForceRetried = true;
             try { window.onYouTubeIframeAPIReady(); } catch (e) {}
           }
+          setTimeout(() => {
+            if (typeof window.start === 'function') window.start(autoplay);
+          }, 800);
           return;
         }
         window.setYtBadge('');
