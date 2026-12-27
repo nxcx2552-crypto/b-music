@@ -1508,7 +1508,7 @@
             if (partyRole === 'host' && !partyIgnoreSync && (e.data === 1 || e.data === 2)) partyBroadcast(partyGetState());
             if (partyRole === 'guest' && e.data === 5 && partyPendingSeekAfterPlay) {
               try {
-                if (player.unMute) player.unMute();
+                if (window._partyGuestUnlocked) player.unMute(); else player.mute();
                 player.playVideo();
               } catch (err) {}
             }
@@ -2428,7 +2428,7 @@
     function partyApplySync(data) {
       if (!data || !Array.isArray(data.queue)) return;
       partyIgnoreSync = true;
-      const curId = song()?.id;
+      const curId = (ready && player && player.getVideoData && player.getVideoData()?.video_id) || '';
       S.queue = data.queue;
       S.cur = Math.max(0, Math.min(data.cur || 0, Math.max(0, S.queue.length - 1)));
       const newSong = song();
@@ -2449,6 +2449,7 @@
         if (newSong) toast('ซิงค์คิวแล้ว! กำลังรอตัวเล่น YouTube พร้อม...');
         return;
       }
+      if (data.waiting && newSong && newSong.id !== curId) data = { ...data, playing: true };
       const oneWay = data.playing ? Math.min(1.5, Math.max(0, partyRttSec)) : 0;
       const baseTime = Math.max(0, (data.time || 0) + oneWay);
       const nowPerf = performance.now();
@@ -2484,7 +2485,7 @@
                 const st = player.getPlayerState();
                 if (st !== 1) {
                   try {
-                    if (player.unMute) player.unMute();
+                    if (window._partyGuestUnlocked) player.unMute(); else player.mute();
                     player.playVideo();
                   } catch (e) {}
                   if (partyHostConn && partyHostConn.open) {
@@ -2503,7 +2504,7 @@
           if (data.playing && pState !== 1) {
             partyPendingSeekAfterPlay = { baseTime, receivedAt: nowPerf };
             try {
-              if (player.unMute) player.unMute();
+              if (partyRole !== 'guest' || window._partyGuestUnlocked) player.unMute(); else player.mute();
               player.setVolume(S.vol || 80);
               player.playVideo();
             } catch (e) {}
@@ -2739,6 +2740,7 @@
           settled = true;
           clearTimeout(timer);
           partyUpdateUI();
+          partyShowUnlockBanner(true);
           try { partyHostConn.send({ type: 'request_sync' }); } catch (e) {}
           setTimeout(() => {
             if (partyHostConn && partyHostConn.open) {
@@ -2776,7 +2778,7 @@
 
     function partyShowUnlockBanner(show) {
       const b = $('party-guest-unlock');
-      if (b) b.style.display = (show && partyRole === 'guest') ? 'inline-flex' : 'none';
+      if (b) b.style.display = (partyRole === 'guest' && (show || !window._partyGuestUnlocked)) ? 'inline-flex' : 'none';
     }
 
     function partyGuestUnlockAudio() {
