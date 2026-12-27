@@ -1391,6 +1391,9 @@
       queue: [], cur: 0, key: '', lyricsWorker: 'https://my-lyrics.nxcx2552.workers.dev', audioApi: 'https://b-music-8hni.onrender.com', vol: 80, lastVol: 80, muted: false, shuffle: false, repeat: 0, autoplay: true, canvas: false, blur: 45, mono: false, light: false, frosted: false, accent: '255, 69, 58'
     }, load('state', {}));
     const persist = () => save('state', S);
+    // false = ใช้ตัวเล่น YouTube โดยตรง (YouTube บล็อกเซิร์ฟเวอร์เสียงบน Render)
+    const AUDIO_BACKEND = false;
+    if (!AUDIO_BACKEND) S.audioApi = '';
 
     let player, ready = false, lines = [], synced = false, active = -1, dragging = false, toastT, accessToken = '', lrcOffset = 0;
     let useAudioMode = false, audioLoading = false, audioVid = '', partyTarget = null, lrcSongId = '';
@@ -3292,7 +3295,7 @@
       // true = ถ้าเซิร์ฟเวอร์เสียงล่ม ให้เล่น YouTube แทน (จะมีโฆษณา)
       const ALLOW_YT_FALLBACK = false;
 
-      const getApiBase = () => ((typeof S !== 'undefined' && S.audioApi) ? S.audioApi : 'https://b-music-8hni.onrender.com').trim().replace(/\/$/, '');
+      const getApiBase = () => !AUDIO_BACKEND ? '' : ((typeof S !== 'undefined' && S.audioApi) ? S.audioApi : 'https://b-music-8hni.onrender.com').trim().replace(/\/$/, '');
 
       function setPlayIcons(playing) {
         const pb = document.getElementById('play-btn');
