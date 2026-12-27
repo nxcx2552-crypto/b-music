@@ -1186,6 +1186,7 @@
           <div id="party-room-code" class="party-code-text">B-0000</div>
         </div>
         <button class="btn" onclick="partyCopyLink()">คัดลอกลิงก์</button>
+        <button class="btn" id="party-restart-btn" style="display:none;" onclick="partyStartTogether()">เริ่มพร้อมกัน</button>
       </div>
 
       <div style="font-size:12px;opacity:0.72;line-height:1.5;margin:10px 0 16px;">
@@ -2392,7 +2393,18 @@
         const count = partyRole === 'host' ? (partyConns.length + 1) : (partyHostConn && partyHostConn.open ? 'เชื่อมต่อแล้ว' : 'กำลังเชื่อมต่อ...');
         $('party-peer-count').textContent = partyRole === 'host' ? (count + ' คนในห้อง') : count;
       }
+      if ($('party-restart-btn')) $('party-restart-btn').style.display = partyRole === 'host' ? 'inline-flex' : 'none';
       if ($('party-sync-btn')) $('party-sync-btn').style.display = partyRole === 'guest' ? 'inline-flex' : 'none';
+    }
+
+    // Host: ย้อนไปต้นเพลงแล้วเล่นพร้อมกันทุกเครื่อง
+    function partyStartTogether() {
+      if (partyRole !== 'host' || !song() || !media.ok()) return;
+      media.seek(0);
+      if (useAudioMode) $('audioPlayer').play().catch(() => {});
+      else player.playVideo();
+      partyBroadcast({ ...partyGetState(), time: 0, playing: true, waiting: false, restart: true });
+      toast('เริ่มเพลงใหม่พร้อมกันแล้ว');
     }
 
     function partyGetState() {
@@ -2440,6 +2452,13 @@
       const oneWay = data.playing ? Math.min(1.5, Math.max(0, partyRttSec)) : 0;
       const baseTime = Math.max(0, (data.time || 0) + oneWay);
       const nowPerf = performance.now();
+
+      if (data.restart && newSong && newSong.id === curId) {
+        partyPendingSeekAfterPlay = null;
+        try { player.seekTo(0, true); player.playVideo(); } catch (e) {}
+        partyIgnoreSync = false;
+        return;
+      }
 
       // Host ยังรออยู่: ถ้าเพลงเราเดินแล้วให้หยุดรอ ถ้าเรายังติดโฆษณาอยู่ปล่อยให้เล่นจนจบ
       if (data.waiting && newSong && newSong.id === curId) {
