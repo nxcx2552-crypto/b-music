@@ -3194,5 +3194,80 @@
       });
     }
   </script>
+
+  <!-- Auto-Diagnostic & Playback Fix (v35) -->
+  <script>
+    (function() {
+      // Create a lightweight status badge at the top-left of the screen (only shows errors or loading state)
+      const badge = document.createElement('div');
+      badge.id = 'yt-status-badge';
+      badge.style.cssText = 'position:fixed;bottom:98px;left:16px;z-index:99990;padding:8px 14px;border-radius:99px;background:rgba(20,20,28,0.92);border:1px solid rgba(255,255,255,0.22);color:#fff;font-size:12px;backdrop-filter:blur(16px);display:none;align-items:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,0.45);max-width:calc(100vw - 32px);';
+      document.body.appendChild(badge);
+
+      window.setYtBadge = function(msg, isError) {
+        if (!msg) { badge.style.display = 'none'; return; }
+        badge.style.display = 'inline-flex';
+        badge.style.borderColor = isError ? 'rgba(255,69,58,0.7)' : 'rgba(255,255,255,0.25)';
+        badge.innerHTML = (isError ? '⚠️ ' : '⏳ ') + '<span>' + msg + '</span>';
+        if (!isError) {
+          clearTimeout(window._ytBadgeT);
+          window._ytBadgeT = setTimeout(() => { badge.style.display = 'none'; }, 4000);
+        }
+      };
+
+      // Force YouTube Player container to never collapse to 0x0
+      const style = document.createElement('style');
+      style.textContent = `
+        #yt-box { min-width: 200px !important; min-height: 200px !important; }
+        #yt { width: 100% !important; height: 100% !important; }
+      `;
+      document.head.appendChild(style);
+
+      // Wrap start() so that even if ready is false, it shows a clear message & retries automatically
+      const origStart = window.start;
+      window.start = function(autoplay) {
+        const s = typeof song === 'function' ? song() : null;
+        if (!s) return;
+        if (typeof show === 'function') show();
+        if (typeof ready === 'undefined' || !ready || typeof player === 'undefined' || !player) {
+          window.pendingPlayAfterReady = !!autoplay;
+          window.setYtBadge('กำลังโหลดตัวเล่น YouTube... กรุณารอสักครู่', false);
+          // Retry calling initYT if needed
+          if (typeof window.onYouTubeIframeAPIReady === 'function' && window.YT && window.YT.Player && !window._ytForceRetried) {
+            window._ytForceRetried = true;
+            try { window.onYouTubeIframeAPIReady(); } catch (e) {}
+          }
+          return;
+        }
+        window.setYtBadge('');
+        try {
+          if (autoplay) {
+            player.loadVideoById(s.id);
+            if (player.playVideo) player.playVideo();
+          } else {
+            player.cueVideoById(s.id);
+          }
+        } catch (e) {
+          window.setYtBadge('สั่งเล่นไม่สำเร็จ: ' + (e.message || e), true);
+        }
+        if (typeof recordTaste === 'function') recordTaste(s);
+        if (typeof incrementPlayCount === 'function') incrementPlayCount(s);
+        if (typeof updateMediaSession === 'function') updateMediaSession(s);
+        if (typeof persist === 'function') persist();
+        if (typeof fetchLyrics === 'function') fetchLyrics();
+      };
+
+      // Check after 5 seconds if YouTube IFrame API failed to load
+      setTimeout(() => {
+        if (typeof ready === 'undefined' || !ready) {
+          if (typeof window.YT === 'undefined' || !window.YT.Player) {
+            window.setYtBadge('โหลด YouTube Player API ไม่สำเร็จ ลองรีเฟรชหรือปิด AdBlock', true);
+          } else {
+            window.setYtBadge('กำลังเชื่อมต่อตัวเล่น YouTube...', false);
+          }
+        }
+      }, 5000);
+    })();
+  </script>
 </body>
 </html>
