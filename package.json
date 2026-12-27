@@ -1,8 +1,12 @@
 {
   "name": "bmusic-audio-api",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "server.js",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
+    "postinstall": "node install-ytdlp.js",
     "start": "node server.js"
   },
   "dependencies": {

@@ -1,28 +1,81 @@
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
 const { execFile } = require('child_process');
+const { Readable } = require('stream');
 
 const app = express();
+app.set('trust proxy', 1); // ให้ได้ลิงก์ https เมื่ออยู่บน Render
 app.use(cors());
+
+const YTDLP = path.join(__dirname, 'yt-dlp');
+const cache = new Map(); // videoId -> { time, promise }
+const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
+
+function extract(id) {
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
+
+  const promise = new Promise((resolve, reject) => {
+    const args = [
+      '-f', 'bestaudio[ext=m4a]/bestaudio',
+      '-g', '--no-playlist',
+      '--js-runtimes', 'node:' + process.execPath,
+      'https://www.youtube.com/watch?v=' + id
+    ];
+    execFile(YTDLP, args, { timeout: 60000 }, (err, stdout, stderr) => {
+      const url = String(stdout).trim().split('\n')[0];
+      if (!err && url) return resolve(url);
+      console.error('AUDIO ERROR:', id, stderr || (err && err.message));
+      cache.delete(id);
+      const lines = String(stderr).split('\n').filter(l => l.startsWith('ERROR'));
+      reject(new Error(lines.pop() || (err && err.message) || 'No audio URL'));
+    });
+  });
+  cache.set(id, { time: Date.now(), promise });
+  return promise;
+}
 
 app.get('/', (req, res) => {
   res.json({ ok: true, service: 'B Music Audio Stream API' });
 });
 
-app.get('/api/audio', (req, res) => {
-  const videoId = String(req.query.id || '').trim();
-  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-    return res.status(400).json({ error: 'Invalid videoId' });
+app.get('/api/audio', async (req, res) => {
+  const id = String(req.query.id || '').trim();
+  if (!isId(id)) return res.status(400).json({ error: 'Invalid videoId' });
+  try {
+    await extract(id);
+    res.json({ audioUrl: `${req.protocol}://${req.get('host')}/api/stream?id=${id}` });
+  } catch (err) {
+    res.status(500).json({ error: err.message.slice(0, 200) });
   }
+});
 
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
-  execFile('yt-dlp', ['-f', 'bestaudio', '-g', '--no-playlist', url], { timeout: 20000 }, (err, stdout, stderr) => {
-    if (err || !stdout) {
-      return res.status(500).json({ error: 'Failed to extract audio stream' });
+// ส่งเสียงผ่านเซิร์ฟเวอร์ เพราะลิงก์ของ YouTube มักผูกกับ IP ที่ขอ
+app.get('/api/stream', async (req, res) => {
+  const id = String(req.query.id || '').trim();
+  if (!isId(id)) return res.status(400).end();
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
+  try {
+    const url = await extract(id);
+    const headers = req.headers.range ? { Range: req.headers.range } : {};
+    const upstream = await fetch(url, { headers, signal: abort.signal });
+    if (!upstream.ok) {
+      cache.delete(id);
+      console.error('STREAM ERROR:', id, 'HTTP', upstream.status);
+      return res.status(502).end();
     }
-    const audioUrl = stdout.trim().split('\n')[0];
-    res.json({ audioUrl });
-  });
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const v = upstream.headers.get(h);
+      if (v) res.set(h, v);
+    }
+    Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
+  } catch (err) {
+    if (!abort.signal.aborted) console.error('STREAM ERROR:', id, err.message);
+    if (!res.headersSent) res.status(502).end();
+  }
 });
 
 const PORT = process.env.PORT || 3000;
