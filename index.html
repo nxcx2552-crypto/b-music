@@ -1396,6 +1396,15 @@
     const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     const decode = s => new DOMParser().parseFromString(s, 'text/html').body.textContent;
     const fill = r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function cleanVideoId(raw) {
+      if (!raw) return '';
+      if (typeof raw === 'object') raw = raw.videoId || raw.id || '';
+      const s = String(raw).trim();
+      if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+      const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
+      return m ? m[1] : '';
+    }
 
     function toast(m) {
       $('toast').textContent = m;
@@ -1433,9 +1442,11 @@
     }
 
     window.onYouTubeIframeAPIReady = () => {
+      if (window._ytPlayerCreated) return;
+      window._ytPlayerCreated = true;
       player = new YT.Player('yt', {
         width: '100%', height: '100%',
-        playerVars: { controls: 0, playsinline: 1, rel: 0, disablekb: 1, iv_load_policy: 3, cc_load_policy: 0 },
+        playerVars: { controls: 0, playsinline: 1, rel: 0, disablekb: 1, iv_load_policy: 3, cc_load_policy: 0, origin: location.origin },
         events: {
           onReady: () => {
             ready = true;
@@ -1553,16 +1564,29 @@
     }
 
     function start(autoplay = true) {
-      if (!song()) { show(); return; }
+      const s = song();
+      if (!s) { show(); return; }
+      const vid = cleanVideoId(s.id);
+      if (!vid) { toast('รหัสเพลงไม่ถูกต้อง'); return; }
+      s.id = vid;
       if (!ready || !player) {
-        pendingPlayAfterReady = autoplay;
+        pendingPlayAfterReady = !!autoplay;
         show();
         toast('กำลังรอตัวเล่น YouTube พร้อม...');
-        if (typeof partyLog === 'function') partyLog('รอ YouTube Player พร้อมก่อนเล่น: ' + song().title);
         return;
       }
-      player[autoplay ? 'loadVideoById' : 'cueVideoById'](song().id);
-      recordTaste(song()); incrementPlayCount(song()); updateMediaSession(song()); show(); persist(); fetchLyrics(); if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 300);
+      try {
+        if (autoplay) {
+          player.loadVideoById({ videoId: vid });
+          if (typeof player.playVideo === 'function') player.playVideo();
+        } else {
+          player.cueVideoById({ videoId: vid });
+        }
+      } catch (e) {
+        toast('สั่งเล่นไม่ได้: ' + (e.message || e));
+      }
+      recordTaste(s); incrementPlayCount(s); updateMediaSession(s); show(); persist(); fetchLyrics();
+      if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 300);
     }
 
     function add(t, playNow) {
@@ -1620,7 +1644,7 @@
         const d = document.createElement('div');
         d.className = 'list-row';
         if (i === S.cur) d.style.background = 'rgba(var(--tint), 0.24)';
-        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${t.title}</b><small>${t.artist}</small></div>
+        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div>
           <div class="q-actions">
             <button title="เลื่อนขึ้น" onclick="moveQueueItem(${i}, -1, event)"><svg viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M18 15l-6-6-6 6"/></svg></button>
             <button title="เลื่อนลง" onclick="moveQueueItem(${i}, 1, event)"><svg viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -1635,7 +1659,7 @@
       $(elId).replaceChildren(...songs.map(t => {
         const d = document.createElement('div');
         d.className = 'song-card';
-        d.innerHTML = `<img src="${thumbSD(t.id)}"><b>${t.title}</b><small>${t.artist}</small>`;
+        d.innerHTML = `<img src="${thumbSD(t.id)}"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small>`;
         d.onclick = () => add(t, true);
         return d;
       }));
@@ -1644,7 +1668,7 @@
       $(elId).replaceChildren(...songs.map(t => {
         const d = document.createElement('div');
         d.className = 'list-row';
-        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${t.title}</b><small>${t.artist}</small></div>`;
+        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div>`;
         d.onclick = () => add(t, true);
         return d;
       }));
@@ -2515,8 +2539,8 @@
       const ok = await ensurePeerReady();
       if (!ok) return;
       partyLeave(true);
-      const code = 'Z-' + Math.floor(1000 + Math.random() * 9000);
-      const peerId = 'zmusic-party-' + code.toLowerCase();
+      const code = 'B-' + Math.floor(1000 + Math.random() * 9000);
+      const peerId = 'bmusic-party-' + code.toLowerCase();
       partyRoomId = code;
       partyRole = 'host';
       partyLog('เริ่มสร้างห้อง ' + code + ' (peerId: ' + peerId + ')');
@@ -2598,9 +2622,9 @@
       const raw = (customCode || $('party-join-input')?.value || '').trim().toUpperCase();
       if (!raw) { toast('กรุณาใส่รหัสห้อง'); return; }
       partyLeave(true);
-      partyRoomId = raw.startsWith('Z-') ? raw : ('Z-' + raw);
+      const norm = raw.replace(/^[ZB]-/i, ''); partyRoomId = 'B-' + norm;
       partyRole = 'guest';
-      const targetPeerId = 'zmusic-party-' + partyRoomId.toLowerCase();
+      const targetPeerId = 'bmusic-party-' + partyRoomId.toLowerCase();
       toast('กำลังเข้าร่วมห้อง ' + partyRoomId + '...');
       partyUpdateUI();
 
@@ -3001,8 +3025,23 @@
         if (!file) return;
         const reader = new FileReader();
         reader.onload = () => {
-          tempPlaylistCover = reader.result;
-          if (_$('pl-cover-preview')) _$('pl-cover-preview').src = tempPlaylistCover;
+          const img = new Image();
+          img.onload = () => {
+            const max = 320;
+            const scale = Math.min(1, max / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const cv = document.createElement('canvas');
+            cv.width = w; cv.height = h;
+            cv.getContext('2d').drawImage(img, 0, 0, w, h);
+            tempPlaylistCover = cv.toDataURL('image/jpeg', 0.72);
+            if (_$('pl-cover-preview')) _$('pl-cover-preview').src = tempPlaylistCover;
+          };
+          img.onerror = () => {
+            tempPlaylistCover = reader.result;
+            if (_$('pl-cover-preview')) _$('pl-cover-preview').src = tempPlaylistCover;
+          };
+          img.src = reader.result;
         };
         reader.readAsDataURL(file);
       }
@@ -3193,67 +3232,6 @@
         navigator.serviceWorker.register('sw.js').catch(function() {});
       });
     }
-  </script>
-
-  <!-- Direct Instant YouTube IFrame Playback (v39) -->
-  <script>
-    (function() {
-      let _startRetryTimer = null;
-
-      // Ensure YouTube Player container never collapses to 0x0
-      const style = document.createElement('style');
-      style.textContent = `
-        #yt-box { min-width: 200px !important; min-height: 200px !important; }
-        #yt { width: 100% !important; height: 100% !important; }
-      `;
-      document.head.appendChild(style);
-
-      // Synchronous window.start() — instant YouTube IFrame playback without waiting for Worker
-      window.start = function(autoplay = true) {
-        const s = (typeof song === 'function') ? song() : null;
-        if (!s) {
-          if (typeof show === 'function') show();
-          return;
-        }
-        if (typeof show === 'function') show();
-        if (typeof recordTaste === 'function') recordTaste(s);
-        if (typeof incrementPlayCount === 'function') incrementPlayCount(s);
-        if (typeof updateMediaSession === 'function') updateMediaSession(s);
-        if (typeof persist === 'function') persist();
-        if (typeof fetchLyrics === 'function') fetchLyrics();
-
-        clearTimeout(_startRetryTimer);
-
-        const isPlayerReady = (
-          typeof ready !== 'undefined' && ready &&
-          typeof player !== 'undefined' && player &&
-          typeof player.loadVideoById === 'function' &&
-          typeof player.cueVideoById === 'function'
-        );
-
-        if (!isPlayerReady) {
-          window.pendingPlayAfterReady = !!autoplay;
-          if (typeof pendingPlayAfterReady !== 'undefined') pendingPlayAfterReady = !!autoplay;
-          if (typeof window.onYouTubeIframeAPIReady === 'function' && window.YT && window.YT.Player && !window._ytForceRetried) {
-            window._ytForceRetried = true;
-            try { window.onYouTubeIframeAPIReady(); } catch (e) {}
-          }
-          _startRetryTimer = setTimeout(() => window.start(autoplay), 500);
-          return;
-        }
-
-        try {
-          if (autoplay) {
-            player.loadVideoById(s.id);
-            if (typeof player.playVideo === 'function') player.playVideo();
-          } else {
-            player.cueVideoById(s.id);
-          }
-        } catch (e) {
-          console.error('YT play error:', e);
-        }
-      };
-    })();
   </script>
 </body>
 </html>
