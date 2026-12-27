@@ -3195,115 +3195,34 @@
     }
   </script>
 
-  <!-- Hybrid Ad-Free Audio Engine (Cloudflare Worker + Fast YouTube IFrame Fallback) v38 -->
-  <audio id="bm-direct-audio" preload="auto" crossorigin="anonymous" style="display:none;"></audio>
+  <!-- Direct Instant YouTube IFrame Playback (v39) -->
   <script>
     (function() {
-      const WORKER_AUDIO_URL = 'https://bmusic-audio.nxcx2552.workers.dev/';
-      const audioEl = document.getElementById('bm-direct-audio');
-      let usingDirect = false;
       let _startRetryTimer = null;
 
-      // Ensure YouTube Player container never collapses to 0x0 & hide legacy status badge
+      // Ensure YouTube Player container never collapses to 0x0
       const style = document.createElement('style');
       style.textContent = `
         #yt-box { min-width: 200px !important; min-height: 200px !important; }
         #yt { width: 100% !important; height: 100% !important; }
-        #yt-status-badge { display: none !important; }
       `;
       document.head.appendChild(style);
-      window.setYtBadge = function() {};
 
-      // Helper: Fetch ad-free audio URL from user's Cloudflare Worker (fast 3s timeout)
-      async function fetchWorkerAudioUrl(videoId) {
-        try {
-          const controller = new AbortController();
-          const tid = setTimeout(() => controller.abort(), 3000);
-          const res = await fetch(WORKER_AUDIO_URL + '?id=' + encodeURIComponent(videoId), { signal: controller.signal });
-          clearTimeout(tid);
-          if (!res.ok) return null;
-          const data = await res.json();
-          return (data && data.url) ? data.url : null;
-        } catch (e) {
-          return null;
+      // Synchronous window.start() — instant YouTube IFrame playback without waiting for Worker
+      window.start = function(autoplay = true) {
+        const s = (typeof song === 'function') ? song() : null;
+        if (!s) {
+          if (typeof show === 'function') show();
+          return;
         }
-      }
+        if (typeof show === 'function') show();
+        if (typeof recordTaste === 'function') recordTaste(s);
+        if (typeof incrementPlayCount === 'function') incrementPlayCount(s);
+        if (typeof updateMediaSession === 'function') updateMediaSession(s);
+        if (typeof persist === 'function') persist();
+        if (typeof fetchLyrics === 'function') fetchLyrics();
 
-      // Sync UI time & seek bar when using direct audio
-      setInterval(() => {
-        if (!usingDirect || !audioEl) return;
-        const now = audioEl.currentTime || 0;
-        const dur = audioEl.duration || 0;
-        if (document.getElementById('time-now')) document.getElementById('time-now').textContent = (typeof fmt === 'function') ? fmt(now) : '0:00';
-        if (document.getElementById('np-time-elapsed')) document.getElementById('np-time-elapsed').textContent = (typeof fmt === 'function') ? fmt(now) : '0:00';
-        if (dur && document.getElementById('time-dur')) document.getElementById('time-dur').textContent = (typeof fmt === 'function') ? fmt(dur) : '0:00';
-        if (dur && document.getElementById('np-time-left')) document.getElementById('np-time-left').textContent = '-' + ((typeof fmt === 'function') ? fmt(Math.max(0, dur - now)) : '0:00');
-        if (typeof dragging !== 'undefined' && !dragging && dur) {
-          const val = (now / dur) * 1000;
-          ['seek', 'np-seek'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) { el.value = val; if (typeof fill === 'function') fill(el); }
-          });
-        }
-      }, 200);
-
-      // Update play/pause icons
-      audioEl.addEventListener('play', () => {
-        if (!usingDirect) return;
-        if (document.getElementById('play-btn')) document.getElementById('play-btn').innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
-        if (document.getElementById('np-hud-play')) document.getElementById('np-hud-play').innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
-      });
-      audioEl.addEventListener('pause', () => {
-        if (!usingDirect) return;
-        if (document.getElementById('play-btn')) document.getElementById('play-btn').innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg>';
-        if (document.getElementById('np-hud-play')) document.getElementById('np-hud-play').innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
-      });
-      audioEl.addEventListener('ended', () => {
-        if (!usingDirect) return;
-        if (typeof S !== 'undefined' && S.repeat === 2) {
-          audioEl.currentTime = 0;
-          audioEl.play().catch(() => {});
-        } else if (typeof act !== 'undefined' && act.next) {
-          act.next();
-        }
-      });
-
-      // Seek bar handler for direct audio
-      ['seek', 'np-seek'].forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.addEventListener('change', e => {
-          if (usingDirect && audioEl.duration) {
-            audioEl.currentTime = (e.target.value / 1000) * audioEl.duration;
-          }
-        });
-      });
-
-      // Volume sync
-      const volInput = document.getElementById('vol');
-      if (volInput) {
-        volInput.addEventListener('input', () => {
-          audioEl.volume = Math.max(0, Math.min(1, Number(volInput.value) / 100));
-        });
-      }
-
-      // Wrap play/pause button
-      if (typeof act !== 'undefined' && act.play) {
-        const origPlay = act.play;
-        act.play = function() {
-          if (usingDirect) {
-            if (audioEl.paused) audioEl.play().catch(() => {});
-            else audioEl.pause();
-            return;
-          }
-          origPlay();
-        };
-      }
-
-      // Helper to play via YouTube IFrame fallback
-      function playViaYouTube(s, autoplay) {
-        usingDirect = false;
-        try { audioEl.pause(); audioEl.removeAttribute('src'); audioEl.load(); } catch (e) {}
+        clearTimeout(_startRetryTimer);
 
         const isPlayerReady = (
           typeof ready !== 'undefined' && ready &&
@@ -3319,12 +3238,10 @@
             window._ytForceRetried = true;
             try { window.onYouTubeIframeAPIReady(); } catch (e) {}
           }
-          clearTimeout(_startRetryTimer);
-          _startRetryTimer = setTimeout(() => playViaYouTube(s, autoplay), 600);
+          _startRetryTimer = setTimeout(() => window.start(autoplay), 500);
           return;
         }
 
-        clearTimeout(_startRetryTimer);
         try {
           if (autoplay) {
             player.loadVideoById(s.id);
@@ -3332,59 +3249,9 @@
           } else {
             player.cueVideoById(s.id);
           }
-        } catch (e) {}
-      }
-
-      // Single clean window.start()
-      window.start = async function(autoplay = true) {
-        const s = (typeof song === 'function') ? song() : null;
-        if (!s) {
-          if (typeof show === 'function') show();
-          return;
+        } catch (e) {
+          console.error('YT play error:', e);
         }
-        if (typeof show === 'function') show();
-        if (typeof recordTaste === 'function') recordTaste(s);
-        if (typeof incrementPlayCount === 'function') incrementPlayCount(s);
-        if (typeof updateMediaSession === 'function') updateMediaSession(s);
-        if (typeof persist === 'function') persist();
-        if (typeof fetchLyrics === 'function') fetchLyrics();
-
-        clearTimeout(_startRetryTimer);
-        try { audioEl.pause(); } catch (e) {}
-        try { if (typeof ready !== 'undefined' && ready && player && player.stopVideo) player.stopVideo(); } catch (e) {}
-
-        // If user is watching video canvas mode, always use YouTube IFrame directly
-        if (typeof S !== 'undefined' && S.canvas) {
-          playViaYouTube(s, autoplay);
-          return;
-        }
-
-        // Try Cloudflare Worker for ad-free direct audio first
-        const currentSongId = s.id;
-        const streamUrl = await fetchWorkerAudioUrl(currentSongId);
-
-        // Guard against race condition if user skipped to another song while fetching
-        const latest = (typeof song === 'function') ? song() : null;
-        if (!latest || latest.id !== currentSongId) return;
-
-        if (streamUrl) {
-          usingDirect = true;
-          audioEl.src = streamUrl;
-          audioEl.volume = Math.max(0, Math.min(1, ((typeof S !== 'undefined' && S.vol != null) ? S.vol : 80) / 100));
-          if (autoplay) {
-            try {
-              await audioEl.play();
-              return;
-            } catch (err) {
-              // If direct audio fails to play (CORS/format/autoplay), fall back seamlessly to YouTube IFrame
-            }
-          } else {
-            return;
-          }
-        }
-
-        // Seamless fallback to YouTube IFrame
-        playViaYouTube(s, autoplay);
       };
     })();
   </script>
