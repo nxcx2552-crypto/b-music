@@ -1393,6 +1393,14 @@
     const persist = () => save('state', S);
 
     let player, ready = false, lines = [], synced = false, active = -1, dragging = false, toastT, accessToken = '', lrcOffset = 0;
+    let useAudioMode = false, audioLoading = false;
+    // ตัวกลาง: ใช้ <audio> หรือ YouTube ตามโหมดที่เล่นอยู่
+    const media = {
+      ok: () => useAudioMode || !!(ready && player),
+      time: () => useAudioMode ? (audioLoading ? 0 : $('audioPlayer').currentTime || 0) : (player.getCurrentTime() || 0),
+      dur: () => useAudioMode ? (audioLoading ? 0 : $('audioPlayer').duration || 0) : (player.getDuration() || 0),
+      seek: t => { if (!useAudioMode) player.seekTo(t, true); else if (!audioLoading) $('audioPlayer').currentTime = t; }
+    };
     let shuffleBag = [], shuffleHistory = [];
 
     const song = () => S.queue[S.cur];
@@ -1766,7 +1774,7 @@
       $('q-add-results').replaceChildren(...songs.map(t => {
         const d = document.createElement('div');
         d.className = 'list-row';
-        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${t.title}</b><small>${t.artist}</small></div><span>+</span>`;
+        d.innerHTML = `<img src="${thumbSD(t.id)}"><div class="info"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div><span>+</span>`;
         d.onclick = () => add(t, false);
         return d;
       }));
@@ -1846,7 +1854,7 @@
       const inner = document.createElement('div'); inner.id = 'lyrics-inner';
       if (synced) {
         lines.sort((a, b) => a.t - b.t);
-        lines.forEach(l => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = l.text; d.onclick = () => { if (isGuestLocked()) return; player.seekTo(Math.max(0, l.t - lrcOffset), true); }; inner.append(d); });
+        lines.forEach(l => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = l.text; d.onclick = () => { if (isGuestLocked()) return; media.seek(Math.max(0, l.t - lrcOffset)); }; inner.append(d); });
       } else {
         raw.split('\n').forEach(txt => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = txt; inner.append(d); });
       }
@@ -2100,8 +2108,8 @@
     };
 
     setInterval(() => {
-      if (!ready || !song()) return;
-      const now = player.getCurrentTime() || 0, dur = player.getDuration() || 0;
+      if (!media.ok() || !song()) return;
+      const now = media.time(), dur = media.dur();
       $('time-now').textContent = $('np-time-elapsed').textContent = fmt(now);
       $('time-dur').textContent = fmt(dur);
       $('np-time-left').textContent = '-' + fmt(Math.max(0, dur - now));
@@ -2150,8 +2158,8 @@
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
       if (e.code === 'Space') { e.preventDefault(); act.play(); }
-      else if (e.key === 'ArrowRight' && ready && song()) { if (isGuestLocked()) return; e.preventDefault(); player.seekTo((player.getCurrentTime() || 0) + 5, true); }
-      else if (e.key === 'ArrowLeft' && ready && song()) { if (isGuestLocked()) return; e.preventDefault(); player.seekTo(Math.max(0, (player.getCurrentTime() || 0) - 5), true); }
+      else if (e.key === 'ArrowRight' && media.ok() && song()) { if (isGuestLocked()) return; e.preventDefault(); media.seek(media.time() + 5); }
+      else if (e.key === 'ArrowLeft' && media.ok() && song()) { if (isGuestLocked()) return; e.preventDefault(); media.seek(Math.max(0, media.time() - 5)); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); S.vol = Math.min(100, S.vol + 5); S.muted = false; $('vol').value = S.vol; fill($('vol')); if (ready) player.setVolume(S.vol); persist(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); S.vol = Math.max(0, S.vol - 5); $('vol').value = S.vol; fill($('vol')); if (ready) player.setVolume(S.vol); persist(); }
       else if (e.key.toLowerCase() === 'l') { toggleLyricsSplit(); }
@@ -2164,7 +2172,7 @@
     $('vol').value = S.vol; fill($('vol')); $('vol').addEventListener('input', e => { S.vol = +e.target.value; fill(e.target); if (ready) player.setVolume(S.vol); persist(); });
     ['seek', 'np-seek'].forEach(id => {
       $(id).addEventListener('input', e => { dragging = true; fill(e.target); });
-      $(id).addEventListener('change', e => { dragging = false; if (isGuestLocked()) return; if (ready && song()) player.seekTo((e.target.value / 1000) * (player.getDuration() || 0), true); });
+      $(id).addEventListener('change', e => { dragging = false; if (isGuestLocked()) return; if (media.ok() && song()) media.seek((e.target.value / 1000) * media.dur()); });
     });
     $('blur-range').value = S.blur; $('blur-val').textContent = S.blur + 'px'; fill($('blur-range'));
     $('blur-range').addEventListener('input', e => {
@@ -3255,8 +3263,10 @@
       const audio = document.getElementById('audioPlayer');
       if (!audio) return;
 
-      let useAudioMode = false;
-      let currentAudioVid = '';
+      let reqId = 0;
+      const SILENT = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+      // true = ถ้าเซิร์ฟเวอร์เสียงล่ม ให้เล่น YouTube แทน (จะมีโฆษณา)
+      const ALLOW_YT_FALLBACK = false;
 
       const getApiBase = () => ((typeof S !== 'undefined' && S.audioApi) ? S.audioApi : 'https://b-music-8hni.onrender.com').trim().replace(/\/$/, '');
 
@@ -3288,15 +3298,25 @@
         }
       });
       audio.addEventListener('error', () => {
-        if (useAudioMode && typeof toast === 'function') {
-          toast('สตรีมเสียงตรงขัดข้อง กำลังสลับใช้ YouTube สำรอง');
-          useAudioMode = false;
-          if (typeof ready !== 'undefined' && ready && typeof player !== 'undefined' && player && currentAudioVid) {
-            player.loadVideoById({ videoId: currentAudioVid });
-            player.playVideo();
+        if (useAudioMode && !audioLoading) toast('สตรีมเสียงขัดข้อง กดเล่นอีกครั้งเพื่อลองใหม่');
+      });
+
+      // ปลุกเซิร์ฟเวอร์ตั้งแต่เปิดหน้า (โฮสต์ฟรีจะหลับเมื่อไม่มีคนใช้)
+      if (getApiBase()) fetch(getApiBase(), { mode: 'no-cors' }).catch(() => {});
+
+      async function getAudioUrl(url, id) {
+        for (let n = 1; ; n++) {
+          try {
+            const res = await fetch(url, { signal: AbortSignal.timeout(70000) });
+            const data = await res.json();
+            if (!res.ok || !data.audioUrl) throw new Error(data.error || 'No audioUrl');
+            return data.audioUrl;
+          } catch (err) {
+            if (n >= 3 || id !== reqId) throw err;
+            await new Promise(r => setTimeout(r, 3000));
           }
         }
-      });
+      }
 
       // Override global start() to use Backend Audio Stream when configured
       const origStart = window.start;
@@ -3314,8 +3334,14 @@
         const vid = (typeof cleanVideoId === 'function') ? cleanVideoId(s.id) : s.id;
         if (!vid) { if (typeof toast === 'function') toast('รหัสเพลงไม่ถูกต้อง'); return; }
         s.id = vid;
-        currentAudioVid = vid;
+        const id = ++reqId;
         useAudioMode = true;
+        audioLoading = true;
+
+        // ต้องสั่ง play ทันทีตอนที่ผู้ใช้กด ไม่งั้นเบราว์เซอร์ (โดยเฉพาะ iOS) จะบล็อกหลังรอเซิร์ฟเวอร์
+        audio.loop = true;
+        audio.src = SILENT;
+        if (autoplay) audio.play().catch(() => {});
 
         // Pause YouTube player if running
         document.body.classList.remove('yt-video-ready');
@@ -3329,22 +3355,32 @@
         if (typeof fetchLyrics === 'function') fetchLyrics();
 
         try {
-          if (typeof toast === 'function') toast('กำลังดึงสตรีมเสียง (ไม่มีโฆษณา)...');
-          const res = await fetch(apiBase + '/api/audio?id=' + encodeURIComponent(vid));
-          const data = await res.json();
-          if (!res.ok || !data.audioUrl) throw new Error(data.error || 'No audioUrl');
-
-          audio.src = data.audioUrl;
-          audio.volume = Math.max(0, Math.min(1, ((typeof S !== 'undefined' ? S.vol : 80) / 100)));
-          audio.muted = !!(typeof S !== 'undefined' && S.muted);
-          if (autoplay) await audio.play();
-          if (typeof partyRole !== 'undefined' && partyRole === 'host' && !partyIgnoreSync) {
-            setTimeout(() => partyBroadcast(partyGetState()), 250);
+          toast('กำลังดึงเสียง... ครั้งแรกอาจรอประมาณ 1 นาที');
+          const url = await getAudioUrl(apiBase + '/api/audio?id=' + encodeURIComponent(vid), id);
+          if (id !== reqId) return; // ผู้ใช้เลือกเพลงอื่นไปแล้ว
+          audio.loop = false;
+          audio.src = url;
+          audioLoading = false;
+          audio.volume = Math.max(0, Math.min(1, S.vol / 100));
+          audio.muted = !!S.muted;
+          if (autoplay) {
+            try { await audio.play(); }
+            catch (e) {
+              if (id !== reqId) return;
+              if (e.name !== 'NotAllowedError') throw e;
+              toast('เพลงพร้อมแล้ว กดปุ่มเล่นได้เลย');
+            }
           }
+          if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 250);
         } catch (err) {
-          useAudioMode = false;
-          if (typeof toast === 'function') toast('ดึงสตรีมตรงไม่ได้ ใช้ YouTube แทนชั่วคราว');
-          return origStart(autoplay);
+          if (id !== reqId) return;
+          audioLoading = false;
+          audio.loop = false;
+          audio.removeAttribute('src');
+          audio.load();
+          setPlayIcons(false);
+          if (ALLOW_YT_FALLBACK) { useAudioMode = false; return origStart(autoplay); }
+          toast('ดึงเสียงไม่สำเร็จ กดเล่นเพื่อลองใหม่');
         }
       };
 
@@ -3357,24 +3393,14 @@
         });
       }
 
-      // Sync seek sliders with <audio>
-      ['seek', 'np-seek'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.addEventListener('change', e => {
-            if (useAudioMode && audio.duration) {
-              audio.currentTime = (e.target.value / 1000) * audio.duration;
-            }
-          });
-        }
-      });
-
       // Override act.play / act.mute for Audio Mode
       if (typeof act !== 'undefined') {
         const origPlay = act.play;
         act.play = function() {
           if (useAudioMode) {
             if (typeof isGuestLocked === 'function' && isGuestLocked()) return;
+            if (audioLoading) { toast('กำลังโหลดเพลงอยู่ รอสักครู่'); return; }
+            if (!audio.getAttribute('src') || audio.error) { window.start(true); return; }
             if (audio.paused) audio.play().catch(() => {});
             else audio.pause();
             return;
@@ -3388,28 +3414,6 @@
         };
       }
 
-      // Update seek bar & lyrics while <audio> is playing
-      setInterval(() => {
-        if (!useAudioMode || !(typeof song === 'function' && song())) return;
-        const now = audio.currentTime || 0;
-        const dur = audio.duration || 0;
-        const fmtFn = (typeof fmt === 'function') ? fmt : (s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'));
-        const tn = document.getElementById('time-now');
-        const nte = document.getElementById('np-time-elapsed');
-        const td = document.getElementById('time-dur');
-        const ntl = document.getElementById('np-time-left');
-        if (tn) tn.textContent = fmtFn(now);
-        if (nte) nte.textContent = fmtFn(now);
-        if (td) td.textContent = fmtFn(dur);
-        if (ntl) ntl.textContent = '-' + fmtFn(Math.max(0, dur - now));
-        if (!(typeof dragging !== 'undefined' && dragging) && dur) {
-          const val = (now / dur) * 1000;
-          const sk = document.getElementById('seek');
-          const nsk = document.getElementById('np-seek');
-          if (sk) { sk.value = val; if (typeof fill === 'function') fill(sk); }
-          if (nsk) { nsk.value = val; if (typeof fill === 'function') fill(nsk); }
-        }
-      }, 200);
     })();
   </script>
 
