@@ -428,9 +428,10 @@
       background: rgba(255,255,255,0.04) center/cover no-repeat;
       transition: background-image 0.8s var(--e), opacity 0.6s var(--e);
     }
-    body.canvas #cover { opacity: 0; }
-    #yt-box { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity 0.6s var(--e); }
-    body.canvas #yt-box { opacity: 1; pointer-events: auto; }
+    body.canvas #cover { opacity: 1; }
+    #yt-box { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity 0.6s var(--e); background: transparent; }
+    body.canvas.yt-video-ready #yt-box { opacity: 1; pointer-events: auto; }
+    body.canvas.yt-video-ready #cover { opacity: 0; }
     body.party-guest #yt-box { pointer-events: none !important; }
     #yt-box iframe {
       position: absolute; top: 50%; left: 50%;
@@ -871,6 +872,7 @@
   <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
+  <audio id="audioPlayer" preload="auto" playsinline></audio>
   <div id="fluid-bg">
     <div class="orb orb-1"></div>
     <div class="orb orb-2"></div>
@@ -1208,6 +1210,9 @@
     <input id="key" class="field" type="password" placeholder="วาง API Key (บันทึกอัตโนมัติ)">
     <div style="margin-top:16px;font-size:13px;opacity:0.8;">Google OAuth Client ID</div>
     <input id="clientId" class="field" placeholder="xxxx.apps.googleusercontent.com">
+    <div style="margin-top:16px;font-size:13px;opacity:0.8;">Audio Stream Backend URL (ไม่มีโฆษณา)</div>
+    <input id="audioApi" class="field" placeholder="https://your-backend.onrender.com (เว้นว่าง = ใช้ YouTube)">
+    <div style="margin-top:6px;font-size:11.5px;opacity:0.6;">ใส่ URL เซิร์ฟเวอร์ backend ที่รัน yt-dlp เพื่อเล่นเสียงตรงผ่าน &lt;audio&gt; ไม่มีโฆษณา</div>
     <div style="margin-top:16px;font-size:13px;opacity:0.8;">Lyrics Worker URL (Cloudflare)</div>
     <input id="lyricsWorker" class="field" placeholder="https://my-lyrics.nxcx2552.workers.dev">
     <div style="margin-top:12px;display:flex;gap:8px;">
@@ -1383,7 +1388,7 @@
     const save = (k, v) => { try { localStorage.setItem('lp_' + k, JSON.stringify(v)); } catch (e) {} };
 
     const S = Object.assign({
-      queue: [], cur: 0, key: '', lyricsWorker: 'https://my-lyrics.nxcx2552.workers.dev', vol: 80, lastVol: 80, muted: false, shuffle: false, repeat: 0, autoplay: true, canvas: false, blur: 45, mono: false, light: false, frosted: false, accent: '255, 69, 58'
+      queue: [], cur: 0, key: '', lyricsWorker: 'https://my-lyrics.nxcx2552.workers.dev', audioApi: 'https://b-music-8hni.onrender.com', vol: 80, lastVol: 80, muted: false, shuffle: false, repeat: 0, autoplay: true, canvas: false, blur: 45, mono: false, light: false, frosted: false, accent: '255, 69, 58'
     }, load('state', {}));
     const persist = () => save('state', S);
 
@@ -1472,12 +1477,15 @@
               101: 'เจ้าของลิขสิทธิ์ปิดการเล่นนอก YouTube',
               150: 'เจ้าของลิขสิทธิ์ปิดการเล่นนอก YouTube'
             };
+            document.body.classList.remove('yt-video-ready');
             const msg = map[code] || ('รหัสข้อผิดพลาด ' + code);
             toast('เล่นเพลงนี้ไม่ได้: ' + msg);
             if (typeof partyLog === 'function') partyLog('YouTube Error ' + code + ': ' + msg, true);
           },
           onStateChange: e => {
             const playing = e.data === 1;
+            const hasVideo = (e.data === 1 || e.data === 2 || e.data === 3);
+            document.body.classList.toggle('yt-video-ready', hasVideo);
             $('play-btn').innerHTML = playing
               ? '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
               : '<svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg>';
@@ -1970,7 +1978,11 @@
           const state = player.getPlayerState();
           const willPlay = (state !== 1);
           if (willPlay) {
-            if (state === -1 || state === 5) player.loadVideoById(song().id);
+            if (state === -1 || state === 5) {
+              const vid = cleanVideoId(song().id);
+              if (vid) { song().id = vid; player.loadVideoById(vid); }
+              else { toast('รหัสเพลงไม่ถูกต้อง'); return; }
+            }
             else player.playVideo();
           } else {
             player.pauseVideo();
@@ -1983,7 +1995,9 @@
             }, 80);
           }
         } catch (e) {
-          player.loadVideoById(song().id);
+          const vid = cleanVideoId(song().id);
+          if (vid) { song().id = vid; player.loadVideoById(vid); }
+          else toast('รหัสเพลงไม่ถูกต้อง');
         }
       },
       shuffle: () => {
@@ -2146,6 +2160,7 @@
     $('key').value = S.key; $('key').addEventListener('input', e => { S.key = e.target.value.trim(); persist(); });
     $('clientId').value = load('clientId', ''); $('clientId').addEventListener('input', e => save('clientId', e.target.value.trim()));
     $('lyricsWorker').value = S.lyricsWorker || DEFAULT_LYRICS_WORKER_URL; $('lyricsWorker').addEventListener('input', e => { S.lyricsWorker = e.target.value.trim(); persist(); });
+    if ($('audioApi')) { $('audioApi').value = S.audioApi || 'https://b-music-8hni.onrender.com'; $('audioApi').addEventListener('input', e => { S.audioApi = e.target.value.trim().replace(/\/$/, ''); persist(); }); }
     $('vol').value = S.vol; fill($('vol')); $('vol').addEventListener('input', e => { S.vol = +e.target.value; fill(e.target); if (ready) player.setVolume(S.vol); persist(); });
     ['seek', 'np-seek'].forEach(id => {
       $(id).addEventListener('input', e => { dragging = true; fill(e.target); });
@@ -3233,5 +3248,170 @@
       });
     }
   </script>
+
+  <!-- HTML5 Audio Stream Mode (No Ads Backend Support - v43) -->
+  <script>
+    (function() {
+      const audio = document.getElementById('audioPlayer');
+      if (!audio) return;
+
+      let useAudioMode = false;
+      let currentAudioVid = '';
+
+      const getApiBase = () => ((typeof S !== 'undefined' && S.audioApi) ? S.audioApi : 'https://b-music-8hni.onrender.com').trim().replace(/\/$/, '');
+
+      function setPlayIcons(playing) {
+        const pb = document.getElementById('play-btn');
+        if (pb) pb.innerHTML = playing
+          ? '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg>';
+        const np = document.getElementById('np-hud-play');
+        if (np) np.innerHTML = playing
+          ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+      }
+
+      audio.addEventListener('play', () => {
+        setPlayIcons(true);
+        if (typeof partyRole !== 'undefined' && partyRole === 'host' && !partyIgnoreSync) partyBroadcast(partyGetState());
+      });
+      audio.addEventListener('pause', () => {
+        setPlayIcons(false);
+        if (typeof partyRole !== 'undefined' && partyRole === 'host' && !partyIgnoreSync) partyBroadcast(partyGetState());
+      });
+      audio.addEventListener('ended', () => {
+        if (typeof S !== 'undefined' && S.repeat === 2) {
+          audio.currentTime = 0;
+          audio.play().catch(() => {});
+        } else if (typeof act !== 'undefined' && act.next) {
+          act.next();
+        }
+      });
+      audio.addEventListener('error', () => {
+        if (useAudioMode && typeof toast === 'function') {
+          toast('สตรีมเสียงตรงขัดข้อง กำลังสลับใช้ YouTube สำรอง');
+          useAudioMode = false;
+          if (typeof ready !== 'undefined' && ready && typeof player !== 'undefined' && player && currentAudioVid) {
+            player.loadVideoById({ videoId: currentAudioVid });
+            player.playVideo();
+          }
+        }
+      });
+
+      // Override global start() to use Backend Audio Stream when configured
+      const origStart = window.start;
+      window.start = async function(autoplay = true) {
+        const apiBase = getApiBase();
+        const s = (typeof song === 'function') ? song() : null;
+        if (!s) { if (typeof show === 'function') show(); return; }
+
+        if (!apiBase) {
+          useAudioMode = false;
+          try { audio.pause(); } catch (e) {}
+          return origStart(autoplay);
+        }
+
+        const vid = (typeof cleanVideoId === 'function') ? cleanVideoId(s.id) : s.id;
+        if (!vid) { if (typeof toast === 'function') toast('รหัสเพลงไม่ถูกต้อง'); return; }
+        s.id = vid;
+        currentAudioVid = vid;
+        useAudioMode = true;
+
+        // Pause YouTube player if running
+        document.body.classList.remove('yt-video-ready');
+        try { if (typeof ready !== 'undefined' && ready && typeof player !== 'undefined' && player && player.pauseVideo) player.pauseVideo(); } catch (e) {}
+
+        if (typeof show === 'function') show();
+        if (typeof recordTaste === 'function') recordTaste(s);
+        if (typeof incrementPlayCount === 'function') incrementPlayCount(s);
+        if (typeof updateMediaSession === 'function') updateMediaSession(s);
+        if (typeof persist === 'function') persist();
+        if (typeof fetchLyrics === 'function') fetchLyrics();
+
+        try {
+          if (typeof toast === 'function') toast('กำลังดึงสตรีมเสียง (ไม่มีโฆษณา)...');
+          const res = await fetch(apiBase + '/api/audio?id=' + encodeURIComponent(vid));
+          const data = await res.json();
+          if (!res.ok || !data.audioUrl) throw new Error(data.error || 'No audioUrl');
+
+          audio.src = data.audioUrl;
+          audio.volume = Math.max(0, Math.min(1, ((typeof S !== 'undefined' ? S.vol : 80) / 100)));
+          audio.muted = !!(typeof S !== 'undefined' && S.muted);
+          if (autoplay) await audio.play();
+          if (typeof partyRole !== 'undefined' && partyRole === 'host' && !partyIgnoreSync) {
+            setTimeout(() => partyBroadcast(partyGetState()), 250);
+          }
+        } catch (err) {
+          useAudioMode = false;
+          if (typeof toast === 'function') toast('ดึงสตรีมตรงไม่ได้ ใช้ YouTube แทนชั่วคราว');
+          return origStart(autoplay);
+        }
+      };
+
+      // Sync volume slider with <audio>
+      const volEl = document.getElementById('vol');
+      if (volEl) {
+        volEl.addEventListener('input', e => {
+          audio.volume = Math.max(0, Math.min(1, (+e.target.value) / 100));
+          if (+e.target.value > 0) audio.muted = false;
+        });
+      }
+
+      // Sync seek sliders with <audio>
+      ['seek', 'np-seek'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.addEventListener('change', e => {
+            if (useAudioMode && audio.duration) {
+              audio.currentTime = (e.target.value / 1000) * audio.duration;
+            }
+          });
+        }
+      });
+
+      // Override act.play / act.mute for Audio Mode
+      if (typeof act !== 'undefined') {
+        const origPlay = act.play;
+        act.play = function() {
+          if (useAudioMode) {
+            if (typeof isGuestLocked === 'function' && isGuestLocked()) return;
+            if (audio.paused) audio.play().catch(() => {});
+            else audio.pause();
+            return;
+          }
+          return origPlay();
+        };
+        const origMute = act.mute;
+        act.mute = function() {
+          origMute();
+          audio.muted = !!(typeof S !== 'undefined' && S.muted);
+        };
+      }
+
+      // Update seek bar & lyrics while <audio> is playing
+      setInterval(() => {
+        if (!useAudioMode || !(typeof song === 'function' && song())) return;
+        const now = audio.currentTime || 0;
+        const dur = audio.duration || 0;
+        const fmtFn = (typeof fmt === 'function') ? fmt : (s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'));
+        const tn = document.getElementById('time-now');
+        const nte = document.getElementById('np-time-elapsed');
+        const td = document.getElementById('time-dur');
+        const ntl = document.getElementById('np-time-left');
+        if (tn) tn.textContent = fmtFn(now);
+        if (nte) nte.textContent = fmtFn(now);
+        if (td) td.textContent = fmtFn(dur);
+        if (ntl) ntl.textContent = '-' + fmtFn(Math.max(0, dur - now));
+        if (!(typeof dragging !== 'undefined' && dragging) && dur) {
+          const val = (now / dur) * 1000;
+          const sk = document.getElementById('seek');
+          const nsk = document.getElementById('np-seek');
+          if (sk) { sk.value = val; if (typeof fill === 'function') fill(sk); }
+          if (nsk) { nsk.value = val; if (typeof fill === 'function') fill(nsk); }
+        }
+      }, 200);
+    })();
+  </script>
+
 </body>
 </html>
