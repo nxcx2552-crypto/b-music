@@ -2401,7 +2401,8 @@
         queue: S.queue,
         cur: S.cur,
         time: media.ok() ? media.time() : 0,
-        playing: isPlaying()
+        playing: isPlaying(),
+        waiting: hostWaiting()
       };
     }
 
@@ -2439,6 +2440,16 @@
       const oneWay = data.playing ? Math.min(1.5, Math.max(0, partyRttSec)) : 0;
       const baseTime = Math.max(0, (data.time || 0) + oneWay);
       const nowPerf = performance.now();
+
+      // Host ยังรออยู่: ถ้าเพลงเราเดินแล้วให้หยุดรอ ถ้าเรายังติดโฆษณาอยู่ปล่อยให้เล่นจนจบ
+      if (data.waiting && newSong && newSong.id === curId) {
+        partyPendingSeekAfterPlay = null;
+        if (!stalled()) {
+          try { player.pauseVideo(); player.seekTo(data.time || 0, true); } catch (e) {}
+        }
+        partyIgnoreSync = false;
+        return;
+      }
 
       if (newSong) {
         if (newSong.id !== curId) {
@@ -2528,9 +2539,22 @@
       catch (e) { partyShowUnlockBanner(true); }
     }
 
+    // ตรวจว่าเพลงเดินจริงไหม (ตอนติดโฆษณาหรือบัฟเฟอร์ เวลาเพลงมักจะนิ่ง)
+    let lastPos = 0, lastMoveAt = performance.now(), wasWaiting = false;
+    const stalled = () => performance.now() - lastMoveAt > 1500;
+    const hostWaiting = () => !useAudioMode && !!(ready && player && player.getPlayerState) && ![0, 2, 5].includes(player.getPlayerState()) && stalled();
+    setInterval(() => {
+      if (!media.ok()) return;
+      const t = media.time();
+      if (Math.abs(t - lastPos) > 0.2) lastMoveAt = performance.now();
+      lastPos = t;
+      const w = hostWaiting();
+      if (w !== wasWaiting) { wasWaiting = w; if (partyRole === 'host') partyBroadcast(partyGetState()); }
+    }, 500);
+
     // Heartbeat sync every 5 seconds when Host is playing so guests stay smooth without re-buffering
     setInterval(() => {
-      if (partyRole === 'host' && partyConns.length > 0 && isPlaying()) {
+      if (partyRole === 'host' && partyConns.length > 0 && (isPlaying() || hostWaiting())) {
         partyBroadcast(partyGetState());
       } else if (partyRole === 'guest' && partyHostConn && partyHostConn.open) {
         try { partyHostConn.send({ type: 'ping', t: performance.now() }); } catch (e) {}
