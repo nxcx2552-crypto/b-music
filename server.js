@@ -44,7 +44,7 @@ function extract(id) {
 
   const promise = runQueued(() => new Promise((resolve, reject) => {
     const args = [
-      '-f', 'bestaudio/best',
+      '-f', '18/bestaudio/best',
       '-g',
       '--no-playlist',
       '--no-warnings',
@@ -98,40 +98,29 @@ app.get('/api/stream', async (req, res) => {
   res.on('close', () => abort.abort());
   try {
     const url = await extract(id);
-    const headers = req.headers.range ? { Range: req.headers.range } : {};
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      'Accept': '*/*'
+    };
+    if (req.headers.range) headers.Range = req.headers.range;
+
     const upstream = await fetch(url, { headers, signal: abort.signal });
     if (!upstream.ok) {
       cache.delete(id);
       console.error('STREAM ERROR:', id, 'HTTP', upstream.status);
-      return res.status(502).end();
+      return res.status(502).send(`Upstream HTTP ${upstream.status}`);
     }
     res.status(upstream.status);
-    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    res.set('content-type', upstream.headers.get('content-type') || 'video/mp4');
+    for (const h of ['content-length', 'content-range', 'accept-ranges']) {
       const v = upstream.headers.get(h);
       if (v) res.set(h, v);
     }
     Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
   } catch (err) {
     if (!abort.signal.aborted) console.error('STREAM ERROR:', id, err.message);
-    if (!res.headersSent) res.status(502).end();
+    if (!res.headersSent) res.status(502).send(err.message);
   }
-});
-
-app.get('/api/debug', async (req, res) => {
-  const id = String(req.query.id || 'dQw4w9WgXcQ').trim();
-  const cookiesPath = getCookiesPath();
-  const url = 'https://www.youtube.com/watch?v=' + id;
-
-  const run = (label, extraArgs) => new Promise((resolve) => {
-    const args = ['--list-formats', '--no-playlist', '--no-warnings', '--no-check-certificates', ...extraArgs, url];
-    execFile(YTDLP, args, { timeout: 25000 }, (err, stdout, stderr) => {
-      resolve(`=== ${label} ===\n${stdout}\n${stderr ? 'STDERR: ' + stderr : ''}\n${err ? 'ERR: ' + err.message : ''}\n`);
-    });
-  });
-
-  const out1 = await run('NO COOKIES + android_vr', ['--extractor-args', 'youtube:player_client=android_vr']);
-  const out2 = await run('WITH COOKIES + web_safari', [...(cookiesPath ? ['--cookies', cookiesPath] : []), '--extractor-args', 'youtube:player_client=web_safari']);
-  res.type('text/plain').send(out1 + '\n' + out2);
 });
 
 const PORT = process.env.PORT || 3000;
