@@ -49,7 +49,7 @@ function extract(id) {
       '--no-playlist',
       '--no-warnings',
       '--no-check-certificates',
-      '--extractor-args', 'youtube:player_client=tv,web_safari'
+      '--extractor-args', 'youtube:player_client=android,ios,mweb'
     ];
 
     const cookiesPath = getCookiesPath();
@@ -125,7 +125,8 @@ app.get('/api/debug', (req, res) => {
     '--list-formats',
     '--no-playlist',
     '--no-warnings',
-    '--no-check-certificates'
+    '--no-check-certificates',
+    '--extractor-args', 'youtube:player_client=android,ios,mweb'
   ];
   const cookiesPath = getCookiesPath();
   if (cookiesPath) args.push('--cookies', cookiesPath);
