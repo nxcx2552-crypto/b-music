@@ -37,8 +37,8 @@ function extract(id) {
   if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
 
   const promise = new Promise((resolve, reject) => {
- const args = [
-  '-f', 'bestaudio/best',
+const args = [
+  '-f', '18/bestaudio/best',
   '-g',
   '--no-playlist',
   '--no-warnings',
