@@ -16,24 +16,29 @@
     --blur: 45px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  html, body {
+    height: 100%;
+    width: 100%;
     background: var(--bg);
     color: var(--text);
-    height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     overflow: hidden;
+  }
+  body {
     display: flex;
     flex-direction: column;
+    position: relative;
   }
 
-  /* Ambient / Canvas Background */
+  /* Ambient / Canvas Background (อยู่ล่างสุดไม่บังเนื้อหา) */
   #ambient-bg {
     position: fixed;
     inset: -40px;
     background-size: cover;
     background-position: center;
     filter: blur(var(--blur)) brightness(0.45) saturate(1.4);
-    z-index: -2;
+    z-index: 0;
+    pointer-events: none;
     transition: background-image 0.6s ease, filter 0.3s ease;
   }
   #canvas-video {
@@ -43,33 +48,37 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    z-index: -1;
-    transition: opacity 0.6s ease;
+    z-index: 0;
     pointer-events: none;
+    transition: opacity 0.6s ease;
   }
   #canvas-video.active { opacity: 0.4; }
 
-  /* Layout */
+  /* Layout (บังคับอยู่เหนือพื้นหลัง z-index: 2) */
   .app {
     display: flex;
     flex: 1;
     min-height: 0;
+    position: relative;
+    z-index: 2;
   }
   .sidebar {
     width: 240px;
-    background: rgba(0, 0, 0, 0.35);
+    background: rgba(0, 0, 0, 0.45);
     backdrop-filter: blur(20px);
     padding: 20px 14px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     border-right: 1px solid rgba(255,255,255,0.08);
+    flex-shrink: 0;
   }
   .brand {
     font-size: 22px;
     font-weight: 800;
     padding: 6px 12px 18px;
     letter-spacing: -0.5px;
+    color: #fff;
   }
   .nav-btn {
     background: transparent;
@@ -95,6 +104,8 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+    position: relative;
+    z-index: 2;
   }
   .search-bar {
     display: flex;
@@ -181,18 +192,19 @@
     border-radius: 20px;
     object-fit: cover;
     box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    background: rgba(255,255,255,0.08);
   }
   .np-title { font-size: 26px; font-weight: 800; }
   .np-artist { font-size: 15px; color: var(--muted); }
 
   /* Settings Panel */
   .settings-box {
-    max-width: 520px;
-    background: rgba(0,0,0,0.45);
+    max-width: 560px;
+    background: rgba(0,0,0,0.55);
     backdrop-filter: blur(20px);
     padding: 22px;
     border-radius: var(--radius);
-    border: 1px solid rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.12);
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -227,13 +239,16 @@
   /* Player Bar */
   .player-bar {
     height: 82px;
-    background: rgba(15, 15, 20, 0.78);
+    background: rgba(15, 15, 20, 0.85);
     backdrop-filter: blur(24px);
     border-top: 1px solid rgba(255,255,255,0.1);
     display: flex;
     align-items: center;
     padding: 0 20px;
     gap: 18px;
+    position: relative;
+    z-index: 3;
+    flex-shrink: 0;
   }
   .pb-info {
     display: flex;
@@ -322,6 +337,7 @@
     pointer-events: none;
     bottom: 0;
     right: 0;
+    z-index: 0;
   }
 
   /* On-screen Toast / Error Log (สำหรับ Chromebook โรงเรียนที่เปิด Console ไม่ได้) */
@@ -330,15 +346,15 @@
     top: 18px;
     right: 18px;
     max-width: 420px;
-    background: rgba(20, 20, 26, 0.94);
-    border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(20, 20, 26, 0.96);
+    border: 1px solid rgba(255,255,255,0.2);
     border-left: 4px solid var(--accent);
     color: #fff;
     padding: 12px 16px;
     border-radius: 12px;
     font-size: 13px;
     line-height: 1.45;
-    box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
     z-index: 9999;
     display: none;
     word-break: break-word;
@@ -349,13 +365,13 @@
 
   /* Debug Log Drawer */
   #debug-panel {
-    background: rgba(0,0,0,0.65);
-    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(0,0,0,0.75);
+    border: 1px solid rgba(255,255,255,0.18);
     border-radius: 12px;
     padding: 12px;
     font-family: monospace;
     font-size: 12px;
-    max-height: 180px;
+    max-height: 200px;
     overflow-y: auto;
     white-space: pre-wrap;
     color: #e5e7eb;
@@ -486,23 +502,25 @@ let ytReady = false;
 let currentTrack = null;
 let queue = [...SAMPLE_TRACKS];
 let queueIdx = -1;
-let playMode = 'none'; // 'direct' | 'yt'
+let playMode = 'none';
 let isSeeking = false;
 let toastTimer = null;
 
-function logMsg(msg, type = 'info') {
+function logMsg(msg) {
   const panel = document.getElementById('debug-panel');
+  if (!panel) return;
   const t = new Date().toLocaleTimeString('th-TH');
-  panel.textContent = `[${t}] ${msg}\n` + panel.textContent;
+  panel.textContent = '[' + t + '] ' + msg + '\n' + panel.textContent;
 }
 
 function showToast(msg, type = 'error', ms = 6000) {
   const el = document.getElementById('toast');
+  if (!el) return;
   el.textContent = msg;
   el.className = 'show ' + (type === 'ok' ? 'ok' : type === 'warn' ? 'warn' : '');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
-  logMsg(msg, type);
+  logMsg(msg);
 }
 
 function clearLogs() {
@@ -541,7 +559,7 @@ function renderGrid(elId, list) {
   list.forEach((tr, i) => {
     const card = document.createElement('div');
     card.className = 'card';
-    card.innerHTML = `<img src="${tr.cover}" alt=""><div class="title">${tr.title}</div><div class="artist">${tr.artist}</div>`;
+    card.innerHTML = '<img src="' + tr.cover + '" alt=""><div class="title">' + tr.title + '</div><div class="artist">' + tr.artist + '</div>';
     card.onclick = () => {
       queue = list;
       queueIdx = i;
@@ -560,17 +578,17 @@ async function doSearch() {
     return;
   }
   try {
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=12&q=${encodeURIComponent(q)}&key=${encodeURIComponent(key)}`);
+    const res = await fetch('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=12&q=' + encodeURIComponent(q) + '&key=' + encodeURIComponent(key));
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message || 'HTTP ' + res.status);
+    if (!res.ok) throw new Error((data.error && data.error.message) || ('HTTP ' + res.status));
     const list = (data.items || []).map(it => ({
       id: it.id.videoId,
       title: it.snippet.title,
       artist: it.snippet.channelTitle,
-      cover: it.snippet.thumbnails?.high?.url || it.snippet.thumbnails?.default?.url || ''
+      cover: (it.snippet.thumbnails && it.snippet.thumbnails.high && it.snippet.thumbnails.high.url) || ''
     }));
     renderGrid('search-grid', list);
-    logMsg(`ค้นหา "${q}" พบ ${list.length} เพลง`);
+    logMsg('ค้นหา "' + q + '" พบ ' + list.length + ' เพลง');
   } catch (e) {
     showToast('ค้นหาไม่สำเร็จ: ' + e.message, 'error');
   }
@@ -582,7 +600,7 @@ async function testBackend() {
   try {
     const r = await fetch(base + '/');
     const txt = await r.text();
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${txt.slice(0,120)}`);
+    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + txt.slice(0,120));
     showToast('เชื่อมต่อ Backend สำเร็จ: ' + txt, 'ok', 6000);
   } catch (e) {
     showToast('เชื่อมต่อ Backend ไม่ได้: ' + e.message, 'error', 8000);
@@ -610,12 +628,12 @@ function updateUI(tr) {
   document.getElementById('np-title').textContent = tr.title;
   document.getElementById('np-artist').childNodes[0].textContent = tr.artist + ' ';
   document.getElementById('np-cover').src = tr.cover;
-  document.getElementById('ambient-bg').style.backgroundImage = `url("${tr.cover}")`;
+  document.getElementById('ambient-bg').style.backgroundImage = 'url("' + tr.cover + '")';
 }
 
 function stopAll() {
-  try { audioEl.pause(); } catch {}
-  try { if (ytReady && ytPlayer) ytPlayer.stopVideo(); } catch {}
+  try { audioEl.pause(); } catch (e) {}
+  try { if (ytReady && ytPlayer) ytPlayer.stopVideo(); } catch (e) {}
 }
 
 async function playDirectAudio(tr) {
@@ -626,30 +644,28 @@ async function playDirectAudio(tr) {
   }
 
   let audioUrl = '';
-  // ขั้นที่ 1: ดึงลิงก์เสียงจาก /api/audio
   try {
-    logMsg(`กำลังดึงสตรีมตรงจาก ${base}/api/audio?id=${tr.id}`);
+    logMsg('กำลังดึงสตรีมตรงจาก ' + base + '/api/audio?id=' + tr.id);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 35000);
-    const res = await fetch(`${base}/api/audio?id=${encodeURIComponent(tr.id)}`, { signal: ctrl.signal });
+    const res = await fetch(base + '/api/audio?id=' + encodeURIComponent(tr.id), { signal: ctrl.signal });
     clearTimeout(timer);
 
     const text = await res.text();
     let data = {};
-    try { data = JSON.parse(text); } catch {}
+    try { data = JSON.parse(text); } catch (e) {}
 
     if (!res.ok || !data.audioUrl) {
-      throw new Error(data.error || `HTTP ${res.status}: ${text.slice(0, 140)}`);
+      throw new Error(data.error || ('HTTP ' + res.status + ': ' + text.slice(0, 140)));
     }
     audioUrl = data.audioUrl;
-    logMsg(`ได้ลิงก์เสียงแล้ว: ${audioUrl}`);
+    logMsg('ได้ลิงก์เสียงแล้ว: ' + audioUrl);
   } catch (e) {
-    const reason = e.name === 'AbortError' ? 'หมดเวลารอ Backend (35s - Render อาจกำลังตื่น)' : e.message;
-    showToast(`ดึงสตรีมตรงไม่ได้: ${reason} → ใช้ YouTube แทนชั่วคราว`, 'error', 7000);
+    const reason = e.name === 'AbortError' ? 'หมดเวลารอ Backend (35s)' : e.message;
+    showToast('ดึงสตรีมตรงไม่ได้: ' + reason + ' -> ใช้ YouTube แทนชั่วคราว', 'error', 7000);
     return false;
   }
 
-  // ขั้นที่ 2: สั่งเล่นผ่าน <audio> (แยกจาก fetch เพื่อไม่ให้เข้าใจผิดเรื่อง Autoplay)
   audioEl.src = audioUrl;
   audioEl.volume = document.getElementById('vol-bar').value / 100;
   playMode = 'direct';
@@ -658,16 +674,15 @@ async function playDirectAudio(tr) {
   try {
     await audioEl.play();
     document.getElementById('pb-play-btn').textContent = '⏸';
-    showToast(`เล่นสตรีมตรงสำเร็จ: ${tr.title}`, 'ok', 3000);
+    showToast('เล่นสตรีมตรงสำเร็จ: ' + tr.title, 'ok', 3000);
     return true;
   } catch (e) {
     document.getElementById('pb-play-btn').textContent = '▶';
     if (e.name === 'NotAllowedError') {
-      // เบราว์เซอร์บล็อก Autoplay เฉยๆ — ไม่ต้องสลับไป YouTube!
-      showToast('ได้สตรีมตรงแล้ว แต่เบราว์เซอร์บล็อกการเล่นอัตโนมัติ กรุณากดปุ่ม ▶ อีกครั้ง', 'warn', 7000);
+      showToast('ได้สตรีมตรงแล้ว แต่เบราว์เซอร์บล็อก Autoplay กรุณากดปุ่ม ▶ อีกครั้ง', 'warn', 7000);
       return true;
     }
-    showToast(`เล่นไฟล์เสียงผ่าน <audio> ไม่สำเร็จ (${e.name}: ${e.message}) → ใช้ YouTube แทน`, 'error', 7000);
+    showToast('เล่นไฟล์เสียงผ่าน <audio> ไม่สำเร็จ (' + e.name + ': ' + e.message + ')', 'error', 7000);
     return false;
   }
 }
@@ -760,7 +775,7 @@ audioEl.addEventListener('error', () => {
   const err = audioEl.error;
   const map = { 1: 'ABORTED', 2: 'NETWORK', 3: 'DECODE', 4: 'SRC_NOT_SUPPORTED' };
   const code = err ? (map[err.code] || err.code) : 'UNKNOWN';
-  showToast(`เกิดข้อผิดพลาดจากตัวเล่นเสียง (<audio> error: ${code})`, 'error', 7000);
+  showToast('เกิดข้อผิดพลาดจากตัวเล่นเสียง (<audio> error: ' + code + ')', 'error', 7000);
 });
 
 audioEl.addEventListener('ended', () => nextTrack());
@@ -794,7 +809,6 @@ function onYouTubeIframeAPIReady() {
   });
 }
 
-// Init
 (function init() {
   document.getElementById('set-ytkey').value = localStorage.getItem('bmusic_ytkey') || '';
   document.getElementById('set-backend').value = getBackendUrl();
