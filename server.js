@@ -1,127 +1,63 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const fs = require('fs');
-const { execFile } = require('child_process');
-const { Readable } = require('stream');
+const { spawn } = require('child_process');
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(cors());
 
 const YTDLP = path.join(__dirname, 'yt-dlp');
-const cache = new Map();
 const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
-
-const secretCookies = '/etc/secrets/cookies.txt';
-const tmpCookies = '/tmp/cookies.txt';
-const localCookies = path.join(__dirname, 'cookies.txt');
-
-function getCookiesPath() {
-  if (fs.existsSync(secretCookies)) {
-    try {
-      if (!fs.existsSync(tmpCookies)) {
-        fs.copyFileSync(secretCookies, tmpCookies);
-      }
-      return tmpCookies;
-    } catch (e) {
-      return secretCookies;
-    }
-  }
-  return fs.existsSync(localCookies) ? localCookies : null;
-}
-
-let queueChain = Promise.resolve();
-function runQueued(fn) {
-  const next = queueChain.then(fn, fn);
-  queueChain = next.catch(() => {});
-  return next;
-}
-
-function extract(id) {
-  const hit = cache.get(id);
-  if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
-
-  const promise = runQueued(() => new Promise((resolve, reject) => {
-    const args = [
-      '-f', '18/bestaudio/best',
-      '-g',
-      '--no-playlist',
-      '--no-warnings',
-      '--no-check-certificates',
-      '--extractor-args', 'youtube:player_client=android_vr,ios'
-    ];
-
-    args.push('https://www.youtube.com/watch?v=' + id);
-
-    const t0 = Date.now();
-    execFile(YTDLP, args, { timeout: 30000 }, (err, stdout, stderr) => {
-      const url = String(stdout).trim().split('\n')[0];
-      console.log(`yt-dlp ${id} finished in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      if (!err && url) return resolve(url);
-
-      console.error('AUDIO ERROR:', id, stderr || (err && err.message));
-      cache.delete(id);
-      const errText = String(stderr || (err && err.message) || 'No audio URL').trim();
-      const lines = errText.split('\n').filter(l => l.startsWith('ERROR'));
-      reject(new Error(lines.pop() || errText.slice(-300)));
-    });
-  }));
-
-  cache.set(id, { time: Date.now(), promise });
-  return promise;
-}
 
 app.get('/', (req, res) => {
   res.json({
     ok: true,
-    service: 'B Music Audio Stream API',
-    cookiesLoaded: !!getCookiesPath()
+    service: 'B Music Audio Stream API (Direct yt-dlp pipe)'
   });
 });
 
-app.get('/api/audio', async (req, res) => {
+app.get('/api/audio', (req, res) => {
   const id = String(req.query.id || '').trim();
   if (!isId(id)) return res.status(400).json({ error: 'Invalid videoId' });
-  try {
-    await extract(id);
-    res.json({ audioUrl: `${req.protocol}://${req.get('host')}/api/stream?id=${id}` });
-  } catch (err) {
-    res.status(500).json({ error: err.message.slice(0, 400) });
-  }
+  res.json({ audioUrl: `${req.protocol}://${req.get('host')}/api/stream?id=${id}` });
 });
 
-app.get('/api/stream', async (req, res) => {
+// ให้ yt-dlp ดึงและสตรีมเสียงออกมาตรงๆ (-o -) เพื่อไม่ให้โดน YouTube บล็อก 403 / 502
+app.get('/api/stream', (req, res) => {
   const id = String(req.query.id || '').trim();
   if (!isId(id)) return res.status(400).end();
-  const abort = new AbortController();
-  res.on('close', () => abort.abort());
-  try {
-    const url = await extract(id);
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      'Accept': '*/*'
-    };
-    if (req.headers.range) headers.Range = req.headers.range;
 
-    const upstream = await fetch(url, { headers, signal: abort.signal });
-    if (!upstream.ok) {
-      cache.delete(id);
-      console.error('STREAM ERROR:', id, 'HTTP', upstream.status);
-      return res.status(502).send(`Upstream HTTP ${upstream.status}`);
-    }
-    res.status(upstream.status);
-    res.set('content-type', upstream.headers.get('content-type') || 'video/mp4');
-    for (const h of ['content-length', 'content-range', 'accept-ranges']) {
-      const v = upstream.headers.get(h);
-      if (v) res.set(h, v);
-    }
-    Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
-  } catch (err) {
-    if (!abort.signal.aborted) console.error('STREAM ERROR:', id, err.message);
+  const args = [
+    '-f', '18/bestaudio/best',
+    '-o', '-',
+    '--no-playlist',
+    '--no-warnings',
+    '--no-check-certificates',
+    '--extractor-args', 'youtube:player_client=android_vr,ios',
+    'https://www.youtube.com/watch?v=' + id
+  ];
+
+  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Cache-Control', 'no-cache');
+
+  const proc = spawn(YTDLP, args);
+
+  proc.stdout.pipe(res);
+
+  proc.stderr.on('data', (chunk) => {
+    console.error('YTDLP STDERR:', chunk.toString());
+  });
+
+  proc.on('error', (err) => {
+    console.error('SPAWN ERROR:', err.message);
     if (!res.headersSent) res.status(502).send(err.message);
-  }
+  });
+
+  req.on('close', () => {
+    if (!proc.killed) proc.kill('SIGKILL');
+  });
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT} (cookies: ${!!getCookiesPath()})`));
+app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT}`));
