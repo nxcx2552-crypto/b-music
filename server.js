@@ -44,7 +44,6 @@ const args = [
   '--no-warnings',
   '--no-check-certificates'
 ];
-
     const cookiesPath = getCookiesPath();
     if (cookiesPath) {
       args.push('--cookies', cookiesPath);
