@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 const { execFile } = require('child_process');
 const { Readable } = require('stream');
 
@@ -12,6 +13,15 @@ const YTDLP = path.join(__dirname, 'yt-dlp');
 const cache = new Map(); // videoId -> { time, promise }
 const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
 
+// หาไฟล์ cookies.txt อัตโนมัติ (Secret Files บน Render จะอยู่ที่ /etc/secrets/cookies.txt)
+function getCookiesPath() {
+  const candidates = [
+    '/etc/secrets/cookies.txt',
+    path.join(__dirname, 'cookies.txt')
+  ];
+  return candidates.find(p => fs.existsSync(p)) || null;
+}
+
 function extract(id) {
   const hit = cache.get(id);
   if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
@@ -20,9 +30,16 @@ function extract(id) {
     const args = [
       '-f', 'bestaudio[ext=m4a]/bestaudio',
       '-g', '--no-playlist',
-      '--js-runtimes', 'node:' + process.execPath,
-      'https://www.youtube.com/watch?v=' + id
+      '--js-runtimes', 'node:' + process.execPath
     ];
+
+    const cookiesPath = getCookiesPath();
+    if (cookiesPath) {
+      args.push('--cookies', cookiesPath);
+    }
+
+    args.push('https://www.youtube.com/watch?v=' + id);
+
     execFile(YTDLP, args, { timeout: 60000 }, (err, stdout, stderr) => {
       const url = String(stdout).trim().split('\n')[0];
       if (!err && url) return resolve(url);
@@ -37,7 +54,11 @@ function extract(id) {
 }
 
 app.get('/', (req, res) => {
-  res.json({ ok: true, service: 'B Music Audio Stream API' });
+  res.json({
+    ok: true,
+    service: 'B Music Audio Stream API',
+    cookiesLoaded: !!getCookiesPath()
+  });
 });
 
 app.get('/api/audio', async (req, res) => {
@@ -79,4 +100,4 @@ app.get('/api/stream', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT}`));
+app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT} (cookies: ${!!getCookiesPath()})`));
