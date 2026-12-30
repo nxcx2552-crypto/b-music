@@ -124,5 +124,21 @@ app.get('/api/stream', async (req, res) => {
   }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT} (cookies: ${!!getCookiesPath()})`));
+app.get('/api/debug', (req, res) => {
+  const id = String(req.query.id || 'dQw4w9WgXcQ').trim();
+  const args = [
+    '--list-formats',
+    '--no-playlist',
+    '--no-warnings',
+    '--no-check-certificates'
+  ];
+  const cookiesPath = getCookiesPath();
+  if (cookiesPath) args.push('--cookies', cookiesPath);
+  args.push('https://www.youtube.com/watch?v=' + id);
+
+  execFile(YTDLP, args, { timeout: 30000 }, (err, stdout, stderr) => {
+    res.type('text/plain').send(
+      `=== STDOUT ===\n${stdout}\n\n=== STDERR ===\n${stderr}\n\n=== ERR ===\n${err ? err.message : 'none'}`
+    );
+  });
+});
