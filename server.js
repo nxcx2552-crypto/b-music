@@ -10,10 +10,9 @@ app.set('trust proxy', 1);
 app.use(cors());
 
 const YTDLP = path.join(__dirname, 'yt-dlp');
-const cache = new Map(); // videoId -> { time, promise }
+const cache = new Map();
 const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
 
-// ก๊อปปี้ cookies ไป /tmp ทันทีที่เปิดเซิร์ฟเวอร์ (กันคุกกี้เก่าค้าง)
 const secretCookies = '/etc/secrets/cookies.txt';
 const tmpCookies = '/tmp/cookies.txt';
 const localCookies = path.join(__dirname, 'cookies.txt');
@@ -32,7 +31,6 @@ function getCookiesPath() {
   return fs.existsSync(localCookies) ? localCookies : null;
 }
 
-// คิวรัน yt-dlp ทีละ 1 งาน เพื่อไม่ให้ CPU Render Free Tier เต็มจนค้าง
 let queueChain = Promise.resolve();
 function runQueued(fn) {
   const next = queueChain.then(fn, fn);
@@ -55,10 +53,7 @@ function extract(id) {
     ];
 
     const cookiesPath = getCookiesPath();
-    if (cookiesPath) {
-      args.push('--cookies', cookiesPath);
-    }
-
+    if (cookiesPath) args.push('--cookies', cookiesPath);
     args.push('https://www.youtube.com/watch?v=' + id);
 
     const t0 = Date.now();
@@ -142,3 +137,6 @@ app.get('/api/debug', (req, res) => {
     );
   });
 });
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT} (cookies: ${!!getCookiesPath()})`));
