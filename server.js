@@ -37,11 +37,14 @@ function extract(id) {
   if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
 
   const promise = new Promise((resolve, reject) => {
-    const args = [
-      '-f', 'bestaudio[ext=m4a]/bestaudio',
-      '-g', '--no-playlist',
-      '--js-runtimes', 'node:' + process.execPath
-    ];
+   const args = [
+  '-f', 'bestaudio[ext=m4a]/bestaudio',
+  '-g',
+  '--no-playlist',
+  '--no-warnings',
+  '--no-check-certificates',
+  '--extractor-args', 'youtube:player_client=android,web'
+];
 
     const cookiesPath = getCookiesPath();
     if (cookiesPath) {
