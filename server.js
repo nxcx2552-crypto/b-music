@@ -119,15 +119,22 @@ app.get('/api/stream', async (req, res) => {
   }
 });
 
-app.get('/api/debug', (req, res) => {
+app.get('/api/debug', async (req, res) => {
   const id = String(req.query.id || 'dQw4w9WgXcQ').trim();
-  const args = [
-    '--list-formats',
-    '--no-playlist',
-    '--no-warnings',
-    '--no-check-certificates',
-    '--extractor-args', 'youtube:player_client=android,ios,mweb'
-  ];
+  const cookiesPath = getCookiesPath();
+  const url = 'https://www.youtube.com/watch?v=' + id;
+
+  const run = (label, extraArgs) => new Promise((resolve) => {
+    const args = ['--list-formats', '--no-playlist', '--no-warnings', '--no-check-certificates', ...extraArgs, url];
+    execFile(YTDLP, args, { timeout: 25000 }, (err, stdout, stderr) => {
+      resolve(`=== ${label} ===\n${stdout}\n${stderr ? 'STDERR: ' + stderr : ''}\n${err ? 'ERR: ' + err.message : ''}\n`);
+    });
+  });
+
+  const out1 = await run('NO COOKIES + android_vr', ['--extractor-args', 'youtube:player_client=android_vr']);
+  const out2 = await run('WITH COOKIES + mweb', [...(cookiesPath ? ['--cookies', cookiesPath] : []), '--extractor-args', 'youtube:player_client=mweb']);
+  res.type('text/plain').send(out1 + '\n' + out2);
+});
   const cookiesPath = getCookiesPath();
   if (cookiesPath) args.push('--cookies', cookiesPath);
   args.push('https://www.youtube.com/watch?v=' + id);
