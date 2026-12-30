@@ -866,6 +866,61 @@
     .sheet-item svg { width: 19px; height: 19px; opacity: 0.9; }
     .sheet-divider { height: 1px; background: rgba(255,255,255,0.1); margin: 8px 0; }
 
+
+    /* Spotify-style Canvas Video + Dynamic Moving Blur Fade */
+    #canvas-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 1;
+      transition: opacity 0.65s var(--e);
+    }
+    body.has-canvas-video.canvas #canvas-video {
+      opacity: 1;
+    }
+    body.has-canvas-video.canvas #cover {
+      opacity: 0 !important;
+    }
+    body.has-canvas-video.canvas #yt-box {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    /* Smooth moving blur backdrop gradient behind bottom HUD controls */
+    #np-bottom-hud::before {
+      content: '';
+      position: absolute;
+      inset: -40px 0 0 0;
+      z-index: -1;
+      pointer-events: none;
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 38%, rgba(0,0,0,0.92) 78%, #000 100%);
+      mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 38%, rgba(0,0,0,0.92) 78%, #000 100%);
+      background: linear-gradient(to bottom, transparent 0%, rgba(8,9,14,0.22) 55%, rgba(8,9,14,0.58) 100%);
+    }
+    body.playing-open #np-bottom-hud {
+      background: transparent !important;
+    }
+    /* Canvas URL button inside settings / cover toggle */
+    #canvas-url-btn {
+      position: absolute;
+      top: 20px;
+      right: 118px;
+      z-index: 10;
+      padding: 0 12px;
+      height: 34px;
+      font-size: 12px;
+      border-radius: 99px;
+      background: rgba(0,0,0,0.34);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255,255,255,0.2);
+      color: #fff;
+    }
+
   </style>
 </head>
 <body>
@@ -1058,9 +1113,11 @@
     </div>
     <section id="left-art">
       <div id="cover"></div>
+      <video id="canvas-video" autoplay loop muted playsinline></video>
       <div id="yt-box"><div id="yt"></div></div>
       <div id="cover-fade"></div>
-      <button id="cover-toggle" onclick="act.canvas()">ดูวิดีโอ</button>
+      <button id="canvas-url-btn" onclick="promptCanvasUrl()" title="ตั้งลิงก์วิดีโอ Canvas (.mp4) สำหรับเพลงนี้">ตั้ง Canvas</button>
+      <button id="cover-toggle" onclick="act.canvas()">Canvas</button>
     </section>
     <section id="lyrics"></section>
     <div id="lrc-delay-bar">
@@ -1208,6 +1265,8 @@
     <input id="clientId" class="field" placeholder="xxxx.apps.googleusercontent.com">
     <div style="margin-top:16px;font-size:13px;opacity:0.8;">Lyrics Worker URL (Cloudflare)</div>
     <input id="lyricsWorker" class="field" placeholder="https://my-lyrics.nxcx2552.workers.dev">
+    <div style="margin-top:16px;font-size:13px;opacity:0.8;">Audio Stream Backend URL (ไม่มีโฆษณา)</div>
+    <input id="audioBackend" class="field" placeholder="https://b-music-8hni.onrender.com">
     <div style="margin-top:12px;display:flex;gap:8px;">
       <button class="btn" onclick="loginGoogle()">เข้าสู่ระบบ Google</button>
     </div>
@@ -1374,6 +1433,7 @@
     <span>🔊 แตะที่นี่เพื่อเริ่มฟังเพลงตาม Host</span>
   </div>
   <div id="toast"></div>
+  <audio id="audio-player" preload="auto" style="display:none;"></audio>
 
   <script>
     const $ = id => document.getElementById(id);
@@ -1381,12 +1441,75 @@
     const save = (k, v) => { try { localStorage.setItem('lp_' + k, JSON.stringify(v)); } catch (e) {} };
 
     const S = Object.assign({
-      queue: [], cur: 0, key: '', lyricsWorker: 'https://my-lyrics.nxcx2552.workers.dev', vol: 80, lastVol: 80, muted: false, shuffle: false, repeat: 0, autoplay: true, canvas: false, blur: 45, mono: false, light: false, frosted: false, accent: '255, 69, 58'
+      queue: [], cur: 0, key: '',
+      audioBackend: 'https://b-music-8hni.onrender.com',
+      lyricsWorker: 'https://my-lyrics.nxcx2552.workers.dev',
+      vol: 80, lastVol: 80, muted: false, shuffle: false, repeat: 0, autoplay: true, canvas: false, blur: 45, mono: false, light: false, frosted: false, accent: '255, 69, 58'
     }, load('state', {}));
     const persist = () => save('state', S);
 
     let player, ready = false, lines = [], synced = false, active = -1, dragging = false, toastT, accessToken = '', lrcOffset = 0;
     let shuffleBag = [], shuffleHistory = [];
+
+    const audioEl = $('audio-player');
+    let usingAudioStream = false;
+
+    function getCurTime() {
+      return usingAudioStream ? (audioEl.currentTime || 0) : ((ready && player) ? (player.getCurrentTime() || 0) : 0);
+    }
+    function getDurTime() {
+      return usingAudioStream ? (audioEl.duration || 0) : ((ready && player) ? (player.getDuration() || 0) : 0);
+    }
+    function isPlayingNow() {
+      return usingAudioStream ? !audioEl.paused : ((ready && player) ? (player.getPlayerState() === 1) : false);
+    }
+    function seekToTime(sec) {
+      const t = Math.max(0, sec);
+      if (usingAudioStream) audioEl.currentTime = t;
+      else if (ready && player) player.seekTo(t, true);
+    }
+    function setMasterVolume(vol0to100) {
+      S.vol = vol0to100;
+      if (audioEl) audioEl.volume = S.muted ? 0 : (S.vol / 100);
+      if (ready && player) player.setVolume(S.muted ? 0 : S.vol);
+    }
+    function updatePlayButtons(playing) {
+      $('play-btn').innerHTML = playing
+        ? '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg>';
+      if ($('np-hud-play')) $('np-hud-play').innerHTML = playing
+        ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+    }
+
+    audioEl.addEventListener('play', () => updatePlayButtons(true));
+    audioEl.addEventListener('pause', () => updatePlayButtons(false));
+    audioEl.addEventListener('ended', () => {
+      if (S.repeat === 2) { audioEl.currentTime = 0; audioEl.play(); }
+      else act.next();
+    });
+
+    async function playDirectAudio(videoId, autoplay = true) {
+      const base = (S.audioBackend || '').trim().replace(/\/$/, '');
+      if (!base) return false;
+      toast('กำลังดึงสตรีมเสียง (ไม่มีโฆษณา)...');
+      try {
+        const r = await fetch(`${base}/api/audio?id=${encodeURIComponent(videoId)}`);
+        if (!r.ok) return false;
+        const d = await r.json();
+        if (!d.audioUrl) return false;
+
+        if (ready && player && player.stopVideo) player.stopVideo();
+        usingAudioStream = true;
+        audioEl.src = d.audioUrl;
+        audioEl.volume = S.muted ? 0 : (S.vol / 100);
+        if (autoplay) await audioEl.play();
+        updatePlayButtons(autoplay);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
 
     const song = () => S.queue[S.cur];
     const thumbHD = id => 'https://i.ytimg.com/vi/' + id + '/maxresdefault.jpg';
@@ -1524,6 +1647,43 @@
       return ordered;
     }
 
+
+    // ===== SPOTIFY-STYLE CANVAS VIDEO =====
+    function updateCanvasVideo() {
+      const t = song();
+      const vid = $('canvas-video');
+      if (!vid) return;
+      const customUrl = t ? load('canvas_' + t.id, '') : '';
+      if (customUrl) {
+        if (vid.src !== customUrl) vid.src = customUrl;
+        document.body.classList.add('has-canvas-video');
+        vid.play().catch(() => {});
+        if ($('cover-toggle')) $('cover-toggle').textContent = S.canvas ? 'ดูปกเพลง' : 'Canvas';
+      } else {
+        vid.pause();
+        vid.removeAttribute('src');
+        document.body.classList.remove('has-canvas-video');
+        if ($('cover-toggle')) $('cover-toggle').textContent = S.canvas ? 'ดูปกเพลง' : 'วิดีโอ';
+      }
+    }
+
+    function promptCanvasUrl() {
+      const t = song();
+      if (!t) { toast('ยังไม่มีเพลงที่กำลังเล่น'); return; }
+      const cur = load('canvas_' + t.id, '');
+      const url = prompt('วางลิงก์วิดีโอ Canvas (.mp4) สำหรับเพลง "' + t.title + '"\n(เว้นว่างเพื่อกลับเป็นปกเพลงปกติ)', cur);
+      if (url === null) return;
+      const clean = url.trim();
+      save('canvas_' + t.id, clean);
+      if (clean && !S.canvas) {
+        S.canvas = true;
+        document.body.classList.add('canvas');
+        persist();
+      }
+      updateCanvasVideo();
+      toast(clean ? 'ตั้งวิดีโอ Canvas แล้ว!' : 'ล้าง Canvas กลับเป็นปกเพลงปกติ');
+    }
+
     function show() {
       const t = song();
       const title = t ? t.title : 'ยังไม่มีเพลง';
@@ -1548,19 +1708,37 @@
       }
       drawQueue();
       syncQueuePills();
+      if (typeof updateCanvasVideo === 'function') updateCanvasVideo();
     }
 
-    function start(autoplay = true) {
+    async function start(autoplay = true) {
       if (!song()) { show(); return; }
+      recordTaste(song());
+      incrementPlayCount(song());
+      updateMediaSession(song());
+      show();
+      persist();
+      fetchLyrics();
+
+      // 1. ลองเล่นผ่าน Render Backend ก่อน (ไม่มีโฆษณา)
+      const ok = await playDirectAudio(song().id, autoplay);
+      if (ok) {
+        if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 300);
+        return;
+      }
+
+      // 2. Fallback: ถ้า Render หลับหรือดึงไม่ได้ ใช้ YouTube IFrame สำรอง
+      usingAudioStream = false;
+      audioEl.pause();
+      audioEl.src = '';
+      toast('ดึงสตรีมตรงไม่ได้ ใช้ YouTube แทนชั่วคราว');
       if (!ready || !player) {
         pendingPlayAfterReady = autoplay;
-        show();
-        toast('กำลังรอตัวเล่น YouTube พร้อม...');
         if (typeof partyLog === 'function') partyLog('รอ YouTube Player พร้อมก่อนเล่น: ' + song().title);
         return;
       }
       player[autoplay ? 'loadVideoById' : 'cueVideoById'](song().id);
-      recordTaste(song()); incrementPlayCount(song()); updateMediaSession(song()); show(); persist(); fetchLyrics(); if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 300);
+      if (partyRole === 'host' && !partyIgnoreSync) setTimeout(() => partyBroadcast(partyGetState()), 300);
     }
 
     function add(t, playNow) {
@@ -1812,7 +1990,7 @@
       const inner = document.createElement('div'); inner.id = 'lyrics-inner';
       if (synced) {
         lines.sort((a, b) => a.t - b.t);
-        lines.forEach(l => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = l.text; d.onclick = () => { if (isGuestLocked()) return; player.seekTo(Math.max(0, l.t - lrcOffset), true); }; inner.append(d); });
+        lines.forEach(l => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = l.text; d.onclick = () => { if (isGuestLocked()) return; seekToTime(Math.max(0, l.t - lrcOffset)); }; inner.append(d); });
       } else {
         raw.split('\n').forEach(txt => { const d = document.createElement('div'); d.className = 'ln'; d.textContent = txt; inner.append(d); });
       }
@@ -1935,6 +2113,11 @@
       play: () => {
         if (isGuestLocked()) return;
         if (!song()) { toast('ยังไม่มีเพลงในคิว เลือกเพลงก่อนครับ'); return; }
+        if (usingAudioStream) {
+          if (audioEl.paused) audioEl.play();
+          else audioEl.pause();
+          return;
+        }
         if (!ready || !player) {
           pendingPlayAfterReady = true;
           toast('กำลังรอตัวเล่น YouTube พร้อม...');
@@ -2022,7 +2205,7 @@
       canvas: () => {
         S.canvas = !S.canvas;
         document.body.classList.toggle('canvas', S.canvas);
-        $('cover-toggle').textContent = S.canvas ? 'ดูปกเพลง' : 'ดูวิดีโอ';
+        if (typeof updateCanvasVideo === 'function') updateCanvasVideo();
         persist();
       },
       mono: () => {
@@ -2038,15 +2221,14 @@
         toast(S.frosted ? 'เปิดโหมด Frosted Glass' : 'กลับสู่โหมด Liquid Glass');
       },
       mute: () => {
-        if (!ready) return;
         S.muted = !S.muted;
         if (S.muted) {
           S.lastVol = S.vol > 0 ? S.vol : 80;
-          player.setVolume(0);
+          setMasterVolume(0);
           $('vol').value = 0;
         } else {
           S.vol = S.lastVol || 80;
-          player.setVolume(S.vol);
+          setMasterVolume(S.vol);
           $('vol').value = S.vol;
         }
         fill($('vol'));
@@ -2060,8 +2242,9 @@
     };
 
     setInterval(() => {
-      if (!ready || !song()) return;
-      const now = player.getCurrentTime() || 0, dur = player.getDuration() || 0;
+      if (!song()) return;
+      if (!usingAudioStream && !ready) return;
+      const now = getCurTime(), dur = getDurTime();
       $('time-now').textContent = $('np-time-elapsed').textContent = fmt(now);
       $('time-dur').textContent = fmt(dur);
       $('np-time-left').textContent = '-' + fmt(Math.max(0, dur - now));
@@ -2110,20 +2293,34 @@
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
       if (e.code === 'Space') { e.preventDefault(); act.play(); }
-      else if (e.key === 'ArrowRight' && ready && song()) { if (isGuestLocked()) return; e.preventDefault(); player.seekTo((player.getCurrentTime() || 0) + 5, true); }
-      else if (e.key === 'ArrowLeft' && ready && song()) { if (isGuestLocked()) return; e.preventDefault(); player.seekTo(Math.max(0, (player.getCurrentTime() || 0) - 5), true); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); S.vol = Math.min(100, S.vol + 5); S.muted = false; $('vol').value = S.vol; fill($('vol')); if (ready) player.setVolume(S.vol); persist(); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); S.vol = Math.max(0, S.vol - 5); $('vol').value = S.vol; fill($('vol')); if (ready) player.setVolume(S.vol); persist(); }
+      else if (e.key === 'ArrowRight' && song()) { if (isGuestLocked()) return; e.preventDefault(); seekToTime(getCurTime() + 5); }
+      else if (e.key === 'ArrowLeft' && song()) { if (isGuestLocked()) return; e.preventDefault(); seekToTime(Math.max(0, getCurTime() - 5)); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); S.muted = false; setMasterVolume(Math.min(100, S.vol + 5)); $('vol').value = S.vol; fill($('vol')); persist(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setMasterVolume(Math.max(0, S.vol - 5)); $('vol').value = S.vol; fill($('vol')); persist(); }
       else if (e.key.toLowerCase() === 'l') { toggleLyricsSplit(); }
       else if (e.key.toLowerCase() === 'm') { act.mute(); }
     });
     $('key').value = S.key; $('key').addEventListener('input', e => { S.key = e.target.value.trim(); persist(); });
     $('clientId').value = load('clientId', ''); $('clientId').addEventListener('input', e => save('clientId', e.target.value.trim()));
     $('lyricsWorker').value = S.lyricsWorker || DEFAULT_LYRICS_WORKER_URL; $('lyricsWorker').addEventListener('input', e => { S.lyricsWorker = e.target.value.trim(); persist(); });
-    $('vol').value = S.vol; fill($('vol')); $('vol').addEventListener('input', e => { S.vol = +e.target.value; fill(e.target); if (ready) player.setVolume(S.vol); persist(); });
+    if ($('audioBackend')) {
+      $('audioBackend').value = S.audioBackend || 'https://b-music-8hni.onrender.com';
+      $('audioBackend').addEventListener('input', e => { S.audioBackend = e.target.value.trim(); persist(); });
+    }
+    $('vol').value = S.vol; fill($('vol'));
+    $('vol').addEventListener('input', e => {
+      S.muted = false;
+      setMasterVolume(+e.target.value);
+      fill(e.target);
+      persist();
+    });
     ['seek', 'np-seek'].forEach(id => {
       $(id).addEventListener('input', e => { dragging = true; fill(e.target); });
-      $(id).addEventListener('change', e => { dragging = false; if (isGuestLocked()) return; if (ready && song()) player.seekTo((e.target.value / 1000) * (player.getDuration() || 0), true); });
+      $(id).addEventListener('change', e => {
+        dragging = false;
+        if (isGuestLocked()) return;
+        if (song()) seekToTime((e.target.value / 1000) * (getDurTime() || 0));
+      });
     });
     $('blur-range').value = S.blur; $('blur-val').textContent = S.blur + 'px'; fill($('blur-range'));
     $('blur-range').addEventListener('input', e => {
@@ -2260,7 +2457,8 @@
       }
       sleepEndAt = Date.now() + mins * 60000;
       sleepTimerId = setTimeout(() => {
-        if (ready && song() && player.getPlayerState() === 1) player.pauseVideo();
+        if (usingAudioStream && !audioEl.paused) audioEl.pause();
+        else if (ready && song() && player.getPlayerState() === 1) player.pauseVideo();
         sleepTimerId = null;
         sleepEndAt = 0;
         if ($('sleep-status')) $('sleep-status').textContent = '';
@@ -2346,8 +2544,8 @@
         type: 'sync',
         queue: S.queue,
         cur: S.cur,
-        time: (ready && player && player.getCurrentTime) ? (player.getCurrentTime() || 0) : 0,
-        playing: (ready && player && player.getPlayerState) ? (player.getPlayerState() === 1) : false
+        time: getCurTime(),
+        playing: isPlayingNow()
       };
     }
 
@@ -2935,7 +3133,9 @@
         const plays = stats[t.id]?.count || 0;
         let dur = '-';
         try {
-          if (typeof ready !== 'undefined' && ready && _getSong()?.id === t.id && typeof player !== 'undefined' && player?.getDuration) {
+          if (_getSong()?.id === t.id && typeof getDurTime === 'function') {
+            dur = _fmt(getDurTime() || 0);
+          } else if (typeof ready !== 'undefined' && ready && _getSong()?.id === t.id && typeof player !== 'undefined' && player?.getDuration) {
             dur = _fmt(player.getDuration() || 0);
           }
         } catch (e) {}
