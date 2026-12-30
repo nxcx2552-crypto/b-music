@@ -196,6 +196,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .card .ready-dot {
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #1db954;
+    box-shadow: 0 0 8px rgba(29, 185, 84, 0.9);
+    display: none;
+  }
+  .card.cached .ready-dot {
+    display: block;
+  }
 
   /* Now Playing View */
   .np-view {
@@ -262,7 +276,7 @@
     padding: 12px;
     font-family: monospace;
     font-size: 12px;
-    max-height: 200px;
+    max-height: 220px;
     overflow-y: auto;
     white-space: pre-wrap;
     color: #4ade80;
@@ -511,11 +525,13 @@ const SAMPLE_TRACKS = [
 
 const audioEl = document.getElementById('audio-el');
 const prefetchCache = new Map(); // videoId -> audioUrl
+const inflightFetches = new Map(); // videoId -> Promise<audioUrl>
 let currentTrack = null;
 let queue = [...SAMPLE_TRACKS];
 let queueIdx = -1;
 let isSeeking = false;
 let toastTimer = null;
+let playToken = 0; // ป้องกันคำสั่ง play() เก่าชนกับการกดเปลี่ยนเพลงใหม่
 
 function logMsg(msg) {
   const panel = document.getElementById('debug-panel');
@@ -564,13 +580,18 @@ function showTab(name) {
   });
 }
 
+function markCardCached(id) {
+  document.querySelectorAll('.card[data-id="' + id + '"]').forEach(c => c.classList.add('cached'));
+}
+
 function renderGrid(elId, list) {
   const el = document.getElementById(elId);
   el.innerHTML = '';
   list.forEach((tr, i) => {
     const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML = '<img src="' + tr.cover + '" alt=""><div class="title">' + tr.title + '</div><div class="artist">' + tr.artist + '</div>';
+    card.className = 'card' + (prefetchCache.has(tr.id) ? ' cached' : '');
+    card.dataset.id = tr.id;
+    card.innerHTML = '<span class="ready-dot" title="พร้อมเล่นทันที"></span><img src="' + tr.cover + '" alt=""><div class="title">' + tr.title + '</div><div class="artist">' + tr.artist + '</div>';
     card.onclick = () => {
       queue = list;
       queueIdx = i;
@@ -592,6 +613,8 @@ async function wakeBackend() {
     dot.className = 'status-dot ok';
     txt.textContent = 'Backend พร้อมใช้งาน';
     logMsg('ปลุก Backend สำเร็จ (' + base + ')');
+    // เมื่อ Backend ตื่นแล้ว ให้เริ่ม Auto Pre-fetch เพลงหน้า Home ล่วงหน้าทันที
+    prefetchHomeTracks();
   } catch (e) {
     dot.className = 'status-dot err';
     txt.textContent = 'เชื่อมต่อไม่ได้';
@@ -599,20 +622,42 @@ async function wakeBackend() {
   }
 }
 
-async function fetchAudioUrl(id) {
+function fetchAudioUrl(id) {
   if (prefetchCache.has(id)) {
-    return prefetchCache.get(id);
+    return Promise.resolve(prefetchCache.get(id));
+  }
+  if (inflightFetches.has(id)) {
+    return inflightFetches.get(id);
   }
   const base = getBackendUrl();
-  const res = await fetch(base + '/api/audio?id=' + encodeURIComponent(id));
-  const text = await res.text();
-  let data = {};
-  try { data = JSON.parse(text); } catch (e) {}
-  if (!res.ok || !data.audioUrl) {
-    throw new Error(data.error || ('HTTP ' + res.status + ': ' + text.slice(0, 140)));
-  }
-  prefetchCache.set(id, data.audioUrl);
-  return data.audioUrl;
+  const p = fetch(base + '/api/audio?id=' + encodeURIComponent(id))
+    .then(async res => {
+      const text = await res.text();
+      let data = {};
+      try { data = JSON.parse(text); } catch (e) {}
+      if (!res.ok || !data.audioUrl) {
+        throw new Error(data.error || ('HTTP ' + res.status + ': ' + text.slice(0, 140)));
+      }
+      prefetchCache.set(id, data.audioUrl);
+      markCardCached(id);
+      return data.audioUrl;
+    })
+    .finally(() => {
+      inflightFetches.delete(id);
+    });
+  inflightFetches.set(id, p);
+  return p;
+}
+
+function prefetchHomeTracks() {
+  logMsg('เริ่ม Auto Pre-fetch เพลงหน้า Home ล่วงหน้า...');
+  SAMPLE_TRACKS.forEach(tr => {
+    if (!prefetchCache.has(tr.id)) {
+      fetchAudioUrl(tr.id)
+        .then(() => logMsg('Pre-fetch พร้อมเล่นทันที: ' + tr.title))
+        .catch(() => {});
+    }
+  });
 }
 
 function prefetchNext() {
@@ -635,21 +680,39 @@ function updateUI(tr) {
 }
 
 async function playTrack(tr) {
+  const token = ++playToken;
   currentTrack = tr;
   updateUI(tr);
+  document.getElementById('pb-play-btn').textContent = '…';
   showToast('กำลังโหลดเพลง: ' + tr.title + ' ...', 'warn', 3500);
 
   try {
     const audioUrl = await fetchAudioUrl(tr.id);
+    if (token !== playToken) return; // มีการกดเปลี่ยนเพลงใหม่ไปแล้ว ยกเลิกคำสั่งเก่า
+
     logMsg('ได้ลิงก์เสียงแล้ว: ' + tr.id);
-    audioEl.src = audioUrl;
+    // ไม่เรียก audioEl.load() ซ้ำซ้อน เพื่อให้เบราว์เซอร์เริ่มสตรีมได้เร็วขึ้น
+    if (audioEl.src !== audioUrl) {
+      audioEl.src = audioUrl;
+    }
     audioEl.volume = document.getElementById('vol-bar').value / 100;
-    audioEl.load();
-    await audioEl.play();
+
+    const playPromise = audioEl.play();
+    if (playPromise !== undefined) {
+      await playPromise;
+    }
+    if (token !== playToken) return;
+
     document.getElementById('pb-play-btn').textContent = '⏸';
     showToast('กำลังเล่น: ' + tr.title, 'ok', 2500);
     prefetchNext();
   } catch (e) {
+    if (token !== playToken) return;
+    // ไม่แจ้ง Error หากเกิดจากการถูกขัดจังหวะเพราะกดเปลี่ยนเพลง/กด pause กลางคัน
+    if (e && (e.name === 'AbortError' || String(e.message).includes('interrupted'))) {
+      logMsg('ยกเลิกคำสั่งเล่นเก่า (เปลี่ยนเพลงหรือกดหยุดกลางคัน)');
+      return;
+    }
     document.getElementById('pb-play-btn').textContent = '▶';
     if (e.name === 'NotAllowedError') {
       showToast('โหลดเสร็จแล้ว กดปุ่ม ▶ อีกครั้งเพื่อเริ่มเล่น', 'warn', 6000);
@@ -691,12 +754,19 @@ function togglePlay() {
     return;
   }
   if (audioEl.paused) {
-    audioEl.play().then(() => {
-      document.getElementById('pb-play-btn').textContent = '⏸';
-    }).catch(e => {
-      showToast('กดเล่นไม่สำเร็จ: ' + e.message, 'error');
-    });
+    const token = ++playToken;
+    const p = audioEl.play();
+    if (p !== undefined) {
+      p.then(() => {
+        if (token === playToken) document.getElementById('pb-play-btn').textContent = '⏸';
+      }).catch(e => {
+        if (token !== playToken) return;
+        if (e && (e.name === 'AbortError' || String(e.message).includes('interrupted'))) return;
+        showToast('กดเล่นไม่สำเร็จ: ' + e.message, 'error');
+      });
+    }
   } else {
+    playToken++; // ยกเลิก play() ที่อาจยังรออยู่
     audioEl.pause();
     document.getElementById('pb-play-btn').textContent = '▶';
   }
