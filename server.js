@@ -23,7 +23,6 @@ app.get('/api/audio', (req, res) => {
   res.json({ audioUrl: `${req.protocol}://${req.get('host')}/api/stream?id=${id}` });
 });
 
-// ให้ yt-dlp ดึงและสตรีมเสียงออกมาตรงๆ (-o -) เพื่อไม่ให้โดน YouTube บล็อก 403 / 502
 app.get('/api/stream', (req, res) => {
   const id = String(req.query.id || '').trim();
   if (!isId(id)) return res.status(400).end();
@@ -34,7 +33,9 @@ app.get('/api/stream', (req, res) => {
     '--no-playlist',
     '--no-warnings',
     '--no-check-certificates',
-    '--extractor-args', 'youtube:player_client=android_vr,ios',
+    '--force-ipv4',
+    '--rm-cache-dir',
+    '--extractor-args', 'youtube:player_client=android_vr',
     'https://www.youtube.com/watch?v=' + id
   ];
 
