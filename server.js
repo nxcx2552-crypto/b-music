@@ -38,12 +38,11 @@ function extract(id) {
 
   const promise = new Promise((resolve, reject) => {
  const args = [
-  '-f', 'bestaudio[ext=m4a]/bestaudio',
+  '-f', 'bestaudio/best',
   '-g',
   '--no-playlist',
   '--no-warnings',
-  '--no-check-certificates',
-  '--extractor-args', 'youtube:player_client=android,web'
+  '--no-check-certificates'
 ];
 
     const cookiesPath = getCookiesPath();
