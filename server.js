@@ -49,11 +49,12 @@ function extract(id) {
       '--no-playlist',
       '--no-warnings',
       '--no-check-certificates',
-      '--extractor-args', 'youtube:player_client=android,ios,mweb'
+      '--extractor-args', 'youtube:player_client=android_vr,ios'
     ];
 
-    const cookiesPath = getCookiesPath();
-    if (cookiesPath) args.push('--cookies', cookiesPath);
+    // ปิดการส่ง cookies ชั่วคราวเพื่อทดสอบกับ android_vr,ios
+    // const cookiesPath = getCookiesPath();
+    // if (cookiesPath) args.push('--cookies', cookiesPath);
     args.push('https://www.youtube.com/watch?v=' + id);
 
     const t0 = Date.now();
@@ -132,19 +133,4 @@ app.get('/api/debug', async (req, res) => {
   });
 
   const out1 = await run('NO COOKIES + android_vr', ['--extractor-args', 'youtube:player_client=android_vr']);
-  const out2 = await run('WITH COOKIES + mweb', [...(cookiesPath ? ['--cookies', cookiesPath] : []), '--extractor-args', 'youtube:player_client=mweb']);
-  res.type('text/plain').send(out1 + '\n' + out2);
-});
-  const cookiesPath = getCookiesPath();
-  if (cookiesPath) args.push('--cookies', cookiesPath);
-  args.push('https://www.youtube.com/watch?v=' + id);
-
-  execFile(YTDLP, args, { timeout: 30000 }, (err, stdout, stderr) => {
-    res.type('text/plain').send(
-      `=== STDOUT ===\n${stdout}\n\n=== STDERR ===\n${stderr}\n\n=== ERR ===\n${err ? err.message : 'none'}`
-    );
-  });
-});
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`B Music Audio API running on port ${PORT} (cookies: ${!!getCookiesPath()})`));
+  const out2 = await run('WITH COOKIES + web_safari', [...(cookiesPath ?
