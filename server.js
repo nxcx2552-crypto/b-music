@@ -13,13 +13,23 @@ const YTDLP = path.join(__dirname, 'yt-dlp');
 const cache = new Map(); // videoId -> { time, promise }
 const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
 
-// หาไฟล์ cookies.txt อัตโนมัติ (Secret Files บน Render จะอยู่ที่ /etc/secrets/cookies.txt)
+// ก๊อปปี้ cookies จาก /etc/secrets (Read-Only) ไปไว้ที่ /tmp (เขียนได้)
 function getCookiesPath() {
-  const candidates = [
-    '/etc/secrets/cookies.txt',
-    path.join(__dirname, 'cookies.txt')
-  ];
-  return candidates.find(p => fs.existsSync(p)) || null;
+  const secretPath = '/etc/secrets/cookies.txt';
+  const tmpPath = '/tmp/cookies.txt';
+  const localPath = path.join(__dirname, 'cookies.txt');
+
+  if (fs.existsSync(secretPath)) {
+    try {
+      if (!fs.existsSync(tmpPath)) {
+        fs.copyFileSync(secretPath, tmpPath);
+      }
+      return tmpPath;
+    } catch (e) {
+      return secretPath;
+    }
+  }
+  return fs.existsSync(localPath) ? localPath : null;
 }
 
 function extract(id) {
@@ -45,8 +55,9 @@ function extract(id) {
       if (!err && url) return resolve(url);
       console.error('AUDIO ERROR:', id, stderr || (err && err.message));
       cache.delete(id);
-      const lines = String(stderr).split('\n').filter(l => l.startsWith('ERROR'));
-      reject(new Error(lines.pop() || (err && err.message) || 'No audio URL'));
+      const errText = String(stderr || (err && err.message) || 'No audio URL').trim();
+      const lines = errText.split('\n').filter(l => l.startsWith('ERROR'));
+      reject(new Error(lines.pop() || errText.slice(-300)));
     });
   });
   cache.set(id, { time: Date.now(), promise });
@@ -68,7 +79,7 @@ app.get('/api/audio', async (req, res) => {
     await extract(id);
     res.json({ audioUrl: `${req.protocol}://${req.get('host')}/api/stream?id=${id}` });
   } catch (err) {
-    res.status(500).json({ error: err.message.slice(0, 200) });
+    res.status(500).json({ error: err.message.slice(0, 400) });
   }
 });
 
