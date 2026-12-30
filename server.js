@@ -6,44 +6,54 @@ const { execFile } = require('child_process');
 const { Readable } = require('stream');
 
 const app = express();
-app.set('trust proxy', 1); // ให้ได้ลิงก์ https เมื่ออยู่บน Render
+app.set('trust proxy', 1);
 app.use(cors());
 
 const YTDLP = path.join(__dirname, 'yt-dlp');
 const cache = new Map(); // videoId -> { time, promise }
 const isId = id => /^[a-zA-Z0-9_-]{11}$/.test(id);
 
-// ก๊อปปี้ cookies จาก /etc/secrets (Read-Only) ไปไว้ที่ /tmp (เขียนได้)
-function getCookiesPath() {
-  const secretPath = '/etc/secrets/cookies.txt';
-  const tmpPath = '/tmp/cookies.txt';
-  const localPath = path.join(__dirname, 'cookies.txt');
+// ก๊อปปี้ cookies ไป /tmp ทันทีที่เปิดเซิร์ฟเวอร์ (กันคุกกี้เก่าค้าง)
+const secretCookies = '/etc/secrets/cookies.txt';
+const tmpCookies = '/tmp/cookies.txt';
+const localCookies = path.join(__dirname, 'cookies.txt');
 
-  if (fs.existsSync(secretPath)) {
+function getCookiesPath() {
+  if (fs.existsSync(secretCookies)) {
     try {
-      if (!fs.existsSync(tmpPath)) {
-        fs.copyFileSync(secretPath, tmpPath);
+      if (!fs.existsSync(tmpCookies)) {
+        fs.copyFileSync(secretCookies, tmpCookies);
       }
-      return tmpPath;
+      return tmpCookies;
     } catch (e) {
-      return secretPath;
+      return secretCookies;
     }
   }
-  return fs.existsSync(localPath) ? localPath : null;
+  return fs.existsSync(localCookies) ? localCookies : null;
+}
+
+// คิวรัน yt-dlp ทีละ 1 งาน เพื่อไม่ให้ CPU Render Free Tier เต็มจนค้าง
+let queueChain = Promise.resolve();
+function runQueued(fn) {
+  const next = queueChain.then(fn, fn);
+  queueChain = next.catch(() => {});
+  return next;
 }
 
 function extract(id) {
   const hit = cache.get(id);
   if (hit && Date.now() - hit.time < 60 * 60 * 1000) return hit.promise;
 
-  const promise = new Promise((resolve, reject) => {
-const args = [
-  '-f', '18/bestaudio/best',
-  '-g',
-  '--no-playlist',
-  '--no-warnings',
-  '--no-check-certificates'
-];
+  const promise = runQueued(() => new Promise((resolve, reject) => {
+    const args = [
+      '-f', 'bestaudio/best',
+      '-g',
+      '--no-playlist',
+      '--no-warnings',
+      '--no-check-certificates',
+      '--extractor-args', 'youtube:player_client=tv,web_safari'
+    ];
+
     const cookiesPath = getCookiesPath();
     if (cookiesPath) {
       args.push('--cookies', cookiesPath);
@@ -51,16 +61,20 @@ const args = [
 
     args.push('https://www.youtube.com/watch?v=' + id);
 
-    execFile(YTDLP, args, { timeout: 60000 }, (err, stdout, stderr) => {
+    const t0 = Date.now();
+    execFile(YTDLP, args, { timeout: 30000 }, (err, stdout, stderr) => {
       const url = String(stdout).trim().split('\n')[0];
+      console.log(`yt-dlp ${id} finished in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
       if (!err && url) return resolve(url);
+
       console.error('AUDIO ERROR:', id, stderr || (err && err.message));
       cache.delete(id);
       const errText = String(stderr || (err && err.message) || 'No audio URL').trim();
       const lines = errText.split('\n').filter(l => l.startsWith('ERROR'));
       reject(new Error(lines.pop() || errText.slice(-300)));
     });
-  });
+  }));
+
   cache.set(id, { time: Date.now(), promise });
   return promise;
 }
@@ -84,7 +98,6 @@ app.get('/api/audio', async (req, res) => {
   }
 });
 
-// ส่งเสียงผ่านเซิร์ฟเวอร์ เพราะลิงก์ของ YouTube มักผูกกับ IP ที่ขอ
 app.get('/api/stream', async (req, res) => {
   const id = String(req.query.id || '').trim();
   if (!isId(id)) return res.status(400).end();
